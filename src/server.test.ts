@@ -176,6 +176,8 @@ describe("tools", () => {
     const h = new Hub(config({ mcpServers: {} }), undefined, work);
     const note = h.instructions();
     assert.ok(note.includes(`\nWorking folder: ${work}. Relative paths in the tools start there`), note);
+    // the user calls it "the workspace" in the chat: the AI is told which folder that is
+    assert.ok(note.includes('~ is the home folder. When the user says "the workspace" (in any language), they mean this folder.\n'), note);
     assert.equal(textOf(await h.callTool("read_file", { path: "sub/a.txt" })), "in the project\n");
     assert.match(textOf(await h.callTool("list_directory", { path: "." })), /\[DIR\] {2}sub\//);
     const home = textOf(await h.callTool("list_directory", { path: "~" }));

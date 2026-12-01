@@ -63,6 +63,9 @@ const writes = (tools: Switches) => tools.files && !(tools.shell && RUNS_BASH);
 const NEW_SHELL =
   'Each run_command starts a new shell in the working folder (or in "cwd"): a cd does not carry over to the next call. Pass "cwd", or put the cd in the same command (cd src && npm test).';
 
+/** The user's own word for the working folder: said in a chat, it is this folder and not one to look for. */
+const WORKSPACE = 'When the user says "the workspace" (in any language), they mean this folder.';
+
 /**
  * What Gemini needs to know to write paths and commands: the kind of computer, the home folder, the working
  * folder (where the server was started), the shell.
@@ -70,7 +73,8 @@ const NEW_SHELL =
 export function systemNote(tools: Switches, work: string): string {
   const os = { darwin: "macOS", win32: "Windows", linux: "Linux" }[platform() as string] ?? platform();
   const lines = [`Computer: ${os} ${release()} (${arch()}).`, `Home folder: ${homedir()}.`];
-  if (tools.files || tools.shell) lines.push(`Working folder: ${work}. Relative paths in the tools start there; ~ is the home folder.`);
+  if (tools.files || tools.shell)
+    lines.push(`Working folder: ${work}. Relative paths in the tools start there; ~ is the home folder. ${WORKSPACE}`);
   if (tools.shell && RUNS_BASH) {
     const [major, minor] = bashVersion();
     lines.push(
