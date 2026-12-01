@@ -1,6 +1,6 @@
 # local-mcp-bridge-server
 
-The local MCP server for [Gemini MCP Bridge](https://github.com/somebodil/gemini-mcp-bridge), the Chrome extension that lets Gemini on the web ([gemini.google.com](https://gemini.google.com)) use the tools of your computer. Until 0.6.0 this server was called `gemini-mcp-bridge-server`: see [From gemini-mcp-bridge-server](#from-gemini-mcp-bridge-server).
+The local MCP server for [Gemini MCP Bridge](https://github.com/somebodil/gemini-mcp-bridge), the Chrome extension that lets Gemini on the web ([gemini.google.com](https://gemini.google.com)) use the tools of your computer.
 
 The extension runs in Chrome and cannot touch your computer by itself. This server is the part that can: it runs commands, reads and writes files, and passes calls through to the other MCP servers you list. The extension reaches it at `http://127.0.0.1:7341/mcp`, or at the address of the computer the server runs on.
 
@@ -11,7 +11,7 @@ cd myproject && npx local-mcp-bridge-server
 The folder you start it in is its working folder: commands start there, and relative paths (below). Node.js 20 or later. The first start creates the config file with a random token, then prints what to enter in the extension's options:
 
 ```
-local-mcp-bridge-server 0.10.0
+local-mcp-bridge-server 0.11.0
   URL:    http://127.0.0.1:7341/mcp
   Token:  3q2-...
   Config: /home/you/.config/local-mcp-bridge-server/config.json (new)
@@ -21,17 +21,6 @@ local-mcp-bridge-server 0.10.0
 ```
 
 Leave the window open while you use the extension. Every request shows up there as it comes (see *Log* below).
-
-## From gemini-mcp-bridge-server
-
-Until 0.6.0 this server was called `gemini-mcp-bridge-server`. Without `--config`, the first start (or `token`) copies the old config file (`~/.config/gemini-mcp-bridge-server/config.json`, on Windows `%APPDATA%\gemini-mcp-bridge-server\config.json`) to the new place, with its token, port and servers: the URL and the token in the extension stay as they are.
-
-A service that an earlier version installed (`install-service`, until 0.7.0) starts that version at every login and holds the port. Remove it once:
-
-```bash
-npx local-mcp-bridge-server@0.7.0 uninstall-service   # removes the service of either name
-npm uninstall -g gemini-mcp-bridge-server            # if you had installed it
-```
 
 ## Tools
 

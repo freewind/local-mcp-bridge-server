@@ -3,11 +3,11 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { stopAllCommands } from "./builtin.ts";
-import { defaultConfigPath, loadConfig, takeOverFormerConfig, validPort } from "./config.ts";
+import { defaultConfigPath, loadConfig, validPort } from "./config.ts";
 import { listen } from "./http.ts";
 import { Hub, VERSION } from "./hub.ts";
 import { consoleLogger } from "./log.ts";
-import { FORMER_NAME, NAME } from "./name.ts";
+import { NAME } from "./name.ts";
 import { perfLogPath, showPerf } from "./perf.ts";
 
 const HELP = `${NAME} ${VERSION}: your computer's tools for chats on the web, through the Gemini MCP Bridge extension
@@ -31,9 +31,6 @@ work, and the reply; WARN and ERROR lines when something goes wrong.
 
 The config file also lists MCP servers to pass through, in the usual "mcpServers" shape:
   "mcpServers": { "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] } }
-
-Until 0.6.0 its name was ${FORMER_NAME}: without --config, the first start (or token) copies that name's config
-file (the token, the port, the servers).
 `;
 
 function port(value: string | undefined, fallback: number): number {
@@ -62,8 +59,6 @@ async function main(): Promise<void> {
   if (values.version) return void process.stdout.write(`${VERSION}\n`);
   const path = values.config ? resolve(values.config) : defaultConfigPath();
   if (command === "perf-log") return void process.stdout.write(showPerf(perfLogPath(path)));
-  // the first command that reads the default config takes over the file of the former name
-  const copied = values.config ? undefined : takeOverFormerConfig(path);
 
   if (command === "token") {
     const { config } = loadConfig(path);
@@ -112,7 +107,7 @@ async function main(): Promise<void> {
     `${NAME} ${VERSION}`,
     `  URL:    http://127.0.0.1:${listenPort}/mcp`,
     `  Token:  ${token}`,
-    `  Config: ${path}${created ? " (new)" : copied ? ` (copied from ${copied})` : ""}`,
+    `  Config: ${path}${created ? " (new)" : ""}`,
     `  Perf:   ${perfLog} (when the extension's performance log is on)`,
     `  Folder: ${work} (the working folder: commands start here, and relative paths)`,
     `  Tools:  ${names.length ? names.join(", ") : "none"}`,
