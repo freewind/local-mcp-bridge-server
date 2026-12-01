@@ -11,13 +11,13 @@ cd myproject && npx local-mcp-bridge-server
 The folder you start it in is its working folder: commands start there, and relative paths (below). Node.js 20 or later. The first start creates the config file with a random token, then prints what to enter in the extension's options:
 
 ```
-local-mcp-bridge-server 0.9.2
+local-mcp-bridge-server 0.10.0
   URL:    http://127.0.0.1:7341/mcp
   Token:  3q2-...
   Config: /home/you/.config/local-mcp-bridge-server/config.json (new)
   Perf:   /home/you/.config/local-mcp-bridge-server/perf.log (when the extension's performance log is on)
   Folder: /home/you/myproject (the working folder: commands start here, and relative paths)
-  Tools:  run_command, read_file, list_directory
+  Tools:  run_command, read_file, edit_file, list_directory
 ```
 
 Leave the window open while you use the extension. Every request shows up there as it comes (see *Log* below).
@@ -37,12 +37,13 @@ npm uninstall -g gemini-mcp-bridge-server            # if you had installed it
 
 | Tool | What it does |
 |---|---|
-| `run_command` | Runs a command line with `bash -c` (`cmd.exe` on Windows; `$SHELL` only when there is no bash), with a time limit (60 s by default, at most 600 s). Returns the exit code, stdout and stderr. Gemini is told to write bash syntax only. It writes files with it too: a here-document (`cat > FILE <<'GMB_EOF'` ... `GMB_EOF`) writes each line as it is, and code in another language goes into a file this way and runs in the same command, one round instead of two. A command line over 100 KB runs from a temporary script file (Linux takes at most 128 KiB in one argument). |
-| `read_file` | Reads a text file, whole or some of its lines. |
+| `run_command` | Runs a command line with `bash -c` (`cmd.exe` on Windows; `$SHELL` only when there is no bash), with a time limit (60 s by default, at most 600 s). Returns the exit code, stdout and stderr. Output over 2,000 characters is also saved whole to a file (stdout and stderr as they came, readable only by you, deleted a day later), and the result names it under the exit code with its number of lines; past 100,000 characters, the result keeps that many of the start and of the end of each of stdout and stderr, and says how much of the middle it cut. Gemini is told to write bash syntax only. It writes new files with it too: a here-document (`cat > FILE <<'GMB_EOF'` ... `GMB_EOF`) writes each line as it is, and code in another language goes into a file this way and runs in the same command, one round instead of two. A command line over 100 KB runs from a temporary script file (Linux takes at most 128 KiB in one argument). |
+| `read_file` | Reads a text file, whole or some of its lines, each line as its number, a tab and the line. |
+| `edit_file` | Changes part of a text file: replaces `old_string`, which has to appear once in it (or everywhere, with `replace_all`), with `new_string`, and returns the changed lines with two around them. When `old_string` is not there or appears more than once, it says so, with the lines where it does, and changes nothing. A file with CRLF line ends keeps them. |
 | `list_directory` | Lists a folder (at most 1000 entries); links show as what they point to. |
 | `write_file` | Only where `run_command` cannot write a file: without bash (`cmd.exe` on Windows) and with `--no-shell`. Writes a text file, or adds to its end. Missing folders are created. |
 
-Paths may be absolute, start with `~` (your home folder), or be relative to the working folder, the folder the server was started in. Only the starting folder changes: `$HOME` and `~` stay your home folder. The server also tells Gemini, in its MCP instructions, your operating system, your home folder, the working folder and your shell, so that Gemini writes paths and commands that work, and that each `run_command` starts anew in the working folder (a `cd` does not carry over to the next call). It also tells Gemini that "the workspace", when you say it in the chat, is the working folder. To work in another folder, start the server there: the extension tells the AI with a message soon after (it asks the server again once its list is half a minute old, or at once with its **Refresh**). The extension tells the AI of a learned chat page where its own instructions and skills are, in your home folder and in the working folder: see [Its own folder](https://github.com/somebodil/gemini-mcp-bridge#its-own-folder-learn-the-page-once).
+Paths may be absolute, start with `~` (your home folder), or be relative to the working folder, the folder the server was started in. Only the starting folder changes: `$HOME` and `~` stay your home folder. The server also tells Gemini, in its MCP instructions, your operating system, your home folder, the working folder and your shell, so that Gemini writes paths and commands that work, and that each `run_command` starts anew in the working folder (a `cd` does not carry over to the next call). It also tells Gemini that "the workspace", when you say it in the chat, is the working folder, that read_file's line numbers are not part of the file, to change part of a file with `edit_file` instead of writing it again, and where the whole output of a long command is. `read_file` and `list_directory` say that they only read (MCP's `readOnlyHint`): the extension runs such calls of one reply side by side. To work in another folder, start the server there: the extension tells the AI with a message soon after (it asks the server again once its list is half a minute old, or at once with its **Refresh**). The extension tells the AI where its own instructions and skills are, in your home folder and in the working folder, and sends the two instruction files with its instructions: see [Its own folder and instructions](https://github.com/somebodil/gemini-mcp-bridge#its-own-folder-and-instructions).
 
 ## Options
 

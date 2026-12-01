@@ -93,6 +93,13 @@ describe("tools", () => {
     assert.match(c.getInstructions() ?? "", /Home folder: .+\.\nWorking folder: .+\. Relative paths in the tools start there; ~ is the home folder\./);
     // a cd in one call is gone in the next: Gemini is told, or it runs "cd dir" alone and then works in the working folder
     assert.match(c.getInstructions() ?? "", /Each run_command starts a new shell in the working folder \(or in "cwd"\): a cd does not carry over to the next call\./);
+    // read_file's numbers, edit_file, and where a long output is
+    assert.match(c.getInstructions() ?? "", /\nread_file shows each line as its number, a tab, then the line as it is: the number and the tab are not part of the file\.\nTo change part of a file that exists, use edit_file: /);
+    assert.match(c.getInstructions() ?? "", /\nWhen the output of a run_command is over 2,000 characters, the whole of it \(stdout and stderr as they came\) is also saved to a file whose path the result gives/);
+    // the tools that only read say so: the extension runs them side by side
+    const hints = Object.fromEntries((await c.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint === true]));
+    assert.equal(hints.read_file && hints.list_directory, true);
+    assert.equal(hints.run_command || hints.edit_file, false);
     if (WIN) assert.match(c.getInstructions() ?? "", /run_command uses /);
     else {
       // Gemini puts Python into "command" unless it is told plainly not to
@@ -105,7 +112,7 @@ describe("tools", () => {
       // a file is written with a here-document, and runs in the same command: there is no write_file
       assert.match(
         c.getInstructions() ?? "",
-        /run_command also writes files: a here-document .*\nmkdir -p \/tmp\/job && cat > \/tmp\/job\/main\.py <<'GMB_EOF' && python3 \/tmp\/job\/main\.py\nprint\("hello"\)\nGMB_EOF/,
+        /run_command also writes new files: a here-document .*\nmkdir -p \/tmp\/job && cat > \/tmp\/job\/main\.py <<'GMB_EOF' && python3 \/tmp\/job\/main\.py\nprint\("hello"\)\nGMB_EOF/,
       );
       assert.doesNotMatch(c.getInstructions() ?? "", /write_file/);
       const run = (await c.listTools()).tools.find((t) => t.name === "run_command");
@@ -114,7 +121,7 @@ describe("tools", () => {
     }
     assert.match(c.getInstructions() ?? "", /Tools named up__\*: Adds numbers\./);
     const names = (await c.listTools()).tools.map((t) => t.name);
-    assert.deepEqual(names, ["run_command", "read_file", ...(RUNS_BASH ? [] : ["write_file"]), "list_directory", "up__add"]);
+    assert.deepEqual(names, ["run_command", "read_file", "edit_file", ...(RUNS_BASH ? [] : ["write_file"]), "list_directory", "up__add"]);
     await c.close();
   });
 
@@ -122,7 +129,7 @@ describe("tools", () => {
     const h = new Hub(config({ tools: { shell: false, files: true }, mcpServers: { off: { ...upstream(), disabled: true } } }));
     assert.deepEqual(
       h.listTools().map((t) => t.name),
-      ["read_file", "write_file", "list_directory"],
+      ["read_file", "edit_file", "write_file", "list_directory"],
     );
     assert.doesNotMatch(h.instructions(), /run_command/);
     const r = await h.callTool("run_command", { command: "echo no" });
@@ -153,7 +160,7 @@ describe("tools", () => {
     assert.match(got[1] ?? "", /^ERROR read_file failed \(N ms\): ENOENT/);
     assert.deepEqual(got.slice(2), [
       `INFO reading ${join(dir, "hello.txt")}`,
-      "INFO read_file done (N ms): 18 characters: line1 line2 line3",
+      "INFO read_file done (N ms): 23 characters: 1 line1 2 line2 3 line3",
       `INFO creating the folders of ${file} if missing`,
       `INFO writing 5 bytes to ${file}`,
       `INFO write_file done (N ms): ${wrote.length} characters: ${wrote}`,
@@ -178,7 +185,7 @@ describe("tools", () => {
     assert.ok(note.includes(`\nWorking folder: ${work}. Relative paths in the tools start there`), note);
     // the user calls it "the workspace" in the chat: the AI is told which folder that is
     assert.ok(note.includes('~ is the home folder. When the user says "the workspace" (in any language), they mean this folder.\n'), note);
-    assert.equal(textOf(await h.callTool("read_file", { path: "sub/a.txt" })), "in the project\n");
+    assert.equal(textOf(await h.callTool("read_file", { path: "sub/a.txt" })), "1\tin the project");
     assert.match(textOf(await h.callTool("list_directory", { path: "." })), /\[DIR\] {2}sub\//);
     const home = textOf(await h.callTool("list_directory", { path: "~" }));
     assert.ok(home.startsWith(`${homedir()}\n`), home);
@@ -196,8 +203,15 @@ describe("tools", () => {
 
   it("reads, writes and lists files", async () => {
     assert.match((await call("list_directory", { path: dir })).text, /\[FILE\] hello\.txt \(18 bytes\)/);
-    assert.equal((await call("read_file", { path: join(dir, "hello.txt"), offset: 2, limit: 1 })).text, "[lines 2-2 of 3]\nline2");
-    assert.equal((await call("read_file", { path: join(dir, "hello.txt"), offset: "3" })).text, "[lines 3-3 of 3]\nline3");
+    // each line with its number and a tab; the part read says where it is
+    assert.equal((await call("read_file", { path: join(dir, "hello.txt") })).text, "1\tline1\n2\tline2\n3\tline3");
+    assert.equal((await call("read_file", { path: join(dir, "hello.txt"), offset: 2, limit: 1 })).text, "[lines 2-2 of 3]\n2\tline2");
+    assert.equal((await call("read_file", { path: join(dir, "hello.txt"), offset: "3" })).text, "[lines 3-3 of 3]\n3\tline3");
+    // the numbers line up
+    writeFileSync(join(dir, "twelve.txt"), Array.from({ length: 12 }, (_, i) => `l${i + 1}`).join("\n"));
+    assert.equal((await call("read_file", { path: join(dir, "twelve.txt"), offset: 8, limit: 3 })).text, "[lines 8-10 of 12]\n 8\tl8\n 9\tl9\n10\tl10");
+    writeFileSync(join(dir, "empty.txt"), "");
+    assert.match((await call("read_file", { path: join(dir, "empty.txt") })).text, /empty\.txt is empty\.$/);
     // write_file is there without the shell
     const files = new Hub(config({ tools: { shell: false, files: true }, mcpServers: {} }));
     await files.callTool("write_file", { path: join(dir, "sub", "new.txt"), content: "hi" });
@@ -273,9 +287,59 @@ describe("tools", () => {
     const slow = await call("run_command", { command: node("setTimeout(function(){},5000)"), timeout_seconds: "1" });
     assert.equal(slow.isError, true);
     assert.match(slow.text, /Stopped after 1 s/);
-    const long = await call("run_command", { command: node("process.stdout.write('x'.repeat(250000))") });
-    assert.match(long.text, /\.\.\.\[output cut at 200000 of 250000 characters\]$/);
+    // the start and the end stay; the whole of it is in a file, named under the exit code
+    const long = await call("run_command", { command: node("process.stdout.write('a'+'x'.repeat(249998)+'z')") });
+    const [first, named, , out] = long.text.split("\n");
+    assert.equal(first, "exit code: 0");
+    assert.match(named, /^The whole output \(250,000 characters, 1 line\), stdout and stderr as they came, is in .+\.txt$/);
+    assert.equal(out, `a${"x".repeat(99_999)}`);
+    assert.match(long.text, /\n\.\.\.\[50,000 characters cut from the middle; the whole output is in the file named above\]\nx+z$/);
+    assert.equal(long.text.split("\n").at(-1)?.length, 100_000);
+    const file = named.replace(/^.* is in /, "");
+    assert.equal(readFileSync(file, "utf8"), `a${"x".repeat(249_998)}z`);
+    if (!WIN) assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.match((await call("run_command", { command: "echo hi", cwd: join(dir, "nope") })).text, /The folder .*nope does not exist\./);
+  });
+
+  it("saves the whole output once it is over 2,000 characters, stdout and stderr as they came, with its lines", async () => {
+    const short = await call("run_command", { command: node("process.stdout.write('y'.repeat(2000))") });
+    assert.equal(short.text, `exit code: 0\n--- stdout ---\n${"y".repeat(2000)}`);
+    const both = await call("run_command", { command: node("for(let i=1;i<=300;i++)console.log('line '+i+' '+'-'.repeat(20));console.error('the error')") });
+    const named = both.text.split("\n")[1];
+    assert.match(named, /^The whole output \([\d,]+ characters, 301 lines\), stdout and stderr as they came, is in .+$/);
+    const saved = readFileSync(named.replace(/^.* is in /, ""), "utf8");
+    assert.ok(saved.startsWith("line 1 ---"), saved.slice(0, 40));
+    assert.ok(saved.includes("line 300 ---") && saved.endsWith("the error\n"), saved.slice(-80));
+    // nothing is cut below 100,000 characters a stream
+    assert.ok(both.text.includes("line 150 ---") && !both.text.includes("cut from the middle"));
+  });
+
+  it("edits part of a file in place, once or everywhere", async () => {
+    const f = join(dir, "edit.txt");
+    writeFileSync(f, "one\ntwo\nthree\nfour\nfive\nsix\n");
+    const r = await call("edit_file", { path: f, old_string: "three\nfour", new_string: "3\n4\n4.5" });
+    assert.equal(r.isError, false);
+    // the changed lines with two around them, numbered as read_file numbers them
+    assert.equal(r.text, `Changed 1 place in ${f}. Lines 1-7 of 7 now:\n1\tone\n2\ttwo\n3\t3\n4\t4\n5\t4.5\n6\tfive\n7\tsix`);
+    assert.equal(readFileSync(f, "utf8"), "one\ntwo\n3\n4\n4.5\nfive\nsix\n");
+    // more than once: where, and how to go on
+    writeFileSync(f, "a = 1\nb = 1\na = 1\n");
+    const twice = await call("edit_file", { path: f, old_string: "a = 1", new_string: "a = 2" });
+    assert.equal(twice.isError, true);
+    assert.match(twice.text, /appears 2 times in .*, at lines 1, 3\. Take in more lines around the one to change until it appears once, or set "replace_all"/);
+    assert.equal(readFileSync(f, "utf8"), "a = 1\nb = 1\na = 1\n");
+    assert.match((await call("edit_file", { path: f, old_string: "a = 1", new_string: "a = 2", replace_all: true })).text, /^Changed 2 places in /);
+    assert.equal(readFileSync(f, "utf8"), "a = 2\nb = 1\na = 2\n");
+    // not there, or there only with read_file's numbers
+    assert.match((await call("edit_file", { path: f, old_string: "c = 1", new_string: "c = 2" })).text, /is not in .*Read that part of the file again/);
+    assert.match((await call("edit_file", { path: f, old_string: "2\tb = 1", new_string: "b = 3" })).text, /carry read_file's line numbers/);
+    assert.match((await call("edit_file", { path: f, old_string: "", new_string: "x" })).text, /"old_string" is empty/);
+    assert.match((await call("edit_file", { path: f, old_string: "b = 1", new_string: "b = 1" })).text, /the same: nothing to change/);
+    assert.match((await call("edit_file", { path: join(dir, "nope.txt"), old_string: "a", new_string: "b" })).text, /ENOENT/);
+    // a file with CRLF line ends keeps them
+    writeFileSync(f, "x\r\ny\r\nz\r\n");
+    await call("edit_file", { path: f, old_string: "x\ny", new_string: "x\ny2\ny3" });
+    assert.equal(readFileSync(f, "utf8"), "x\r\ny2\r\ny3\r\nz\r\n");
   });
 
   it("runs bash, whatever $SHELL and /bin/sh are", { skip: WIN && "cmd.exe on Windows" }, async () => {
@@ -373,7 +437,7 @@ describe("hard cases", () => {
         const started = Date.now();
         assert.deepEqual(
           h.listTools().map((t) => t.name),
-          ["run_command", "read_file", ...(RUNS_BASH ? [] : ["write_file"]), "list_directory"],
+          ["run_command", "read_file", "edit_file", ...(RUNS_BASH ? [] : ["write_file"]), "list_directory"],
         );
         assert.ok(Date.now() - started < 1000);
       },
@@ -417,7 +481,7 @@ describe("hard cases", () => {
     try {
       await h.start();
       assert.ok(h.listTools().some((t) => t.name === "remote__read_file"));
-      assert.equal(textOf(await h.callTool("remote__read_file", { path: join(dir, "hello.txt"), limit: 1 })), "[lines 1-1 of 3]\nline1");
+      assert.equal(textOf(await h.callTool("remote__read_file", { path: join(dir, "hello.txt"), limit: 1 })), "[lines 1-1 of 3]\n1\tline1");
       const wrong = h.notRunning().find((s) => s.name === "wrong");
       assert.match(wrong?.error ?? "", /Missing or wrong token/);
     } finally {
@@ -467,7 +531,7 @@ describe("the log", () => {
       assert.deepEqual(one.slice(0, 3), [
         `INFO #1 ← tools/call read_file {"path":${JSON.stringify(file)}} · ${Buffer.byteLength(body)} bytes from 127.0.0.1`,
         `INFO #1 reading ${file}`,
-        "INFO #1 read_file done (N ms): 18 characters: line1 line2 line3",
+        "INFO #1 read_file done (N ms): 23 characters: 1 line1 2 line2 3 line3",
       ]);
       assert.match(one[3] ?? "", /^INFO #1 → HTTP 200, \d+ bytes, N ms$/);
 

@@ -1,14 +1,23 @@
 // The tools the server has by itself: a shell and the file system of this computer.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { accessSync, constants, createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { arch, homedir, platform, release, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { message, oneLine, silent, type Logger } from "./log.ts";
 
-const OUTPUT_LIMIT = 200_000;
+/** Characters of each of stdout and stderr in the result: this many of its start and as many of its end. */
+const OUTPUT_PART = 100_000;
+/** Output longer than this (stdout and stderr together) is also saved whole to a file the result names. */
+export const SAVE_FROM = 2_000;
+/** A saved output stops growing here (a command that prints without end). */
+const SAVE_LIMIT = 50 * 1024 * 1024;
+/** Where the outputs are saved; each is deleted a day later (at the next save). */
+export const OUTPUT_DIR = join(tmpdir(), "local-mcp-bridge-server", "output");
+const SAVED_FOR_MS = 24 * 60 * 60 * 1000;
 const READ_LIMIT = 4 * 1024 * 1024;
 const LIST_LIMIT = 1000;
 /** Linux takes at most 128 KiB in one argument: a longer command line goes to bash as a script file. */
@@ -66,6 +75,15 @@ const NEW_SHELL =
 /** The user's own word for the working folder: said in a chat, it is this folder and not one to look for. */
 const WORKSPACE = 'When the user says "the workspace" (in any language), they mean this folder.';
 
+/** read_file's lines come with their numbers, which edit_file's old_string must not carry. */
+const LINE_NUMBERS = "read_file shows each line as its number, a tab, then the line as it is: the number and the tab are not part of the file.";
+const EDIT =
+  "To change part of a file that exists, use edit_file: old_string is the text to replace, as the file has it (line breaks and indentation too, without read_file's numbers), " +
+  "and must appear once in the file; take in more lines around it until it does. Do not write the whole file again to change part of it.";
+const SAVED =
+  `When the output of a run_command is over ${SAVE_FROM.toLocaleString("en-US")} characters, the whole of it (stdout and stderr as they came) is also saved to a file whose path the result gives, ` +
+  `with its number of lines. Past ${OUTPUT_PART.toLocaleString("en-US")} characters, the result keeps that many of the start and of the end of stdout and of stderr, and says how much of the middle is cut: read what you need of the file with read_file (offset, limit) or grep, instead of running the command again.`;
+
 /**
  * What Gemini needs to know to write paths and commands: the kind of computer, the home folder, the working
  * folder (where the server was started), the shell.
@@ -75,13 +93,14 @@ export function systemNote(tools: Switches, work: string): string {
   const lines = [`Computer: ${os} ${release()} (${arch()}).`, `Home folder: ${homedir()}.`];
   if (tools.files || tools.shell)
     lines.push(`Working folder: ${work}. Relative paths in the tools start there; ~ is the home folder. ${WORKSPACE}`);
+  if (tools.files) lines.push(LINE_NUMBERS, EDIT);
   if (tools.shell && RUNS_BASH) {
     const [major, minor] = bashVersion();
     lines.push(
       `run_command runs its "command" with ${SHELL} -c${major ? ` (bash ${major}.${minor})` : ""}, so "command" must be bash syntax only: a command line as typed in a bash terminal. ` +
         "Never run Python or the code of any other language as bash commands.",
       NEW_SHELL,
-      `run_command also writes files: a here-document whose end word is in single quotes writes each line as it is ($, backticks, backslashes and quotes too) until a line that is only the end word; cat >> adds to the end of a file. ` +
+      `run_command also writes new files: a here-document whose end word is in single quotes writes each line as it is ($, backticks, backslashes and quotes too) until a line that is only the end word; cat >> adds to the end of a file. ` +
         "Code in another language goes into a file this way, and runs in the same command, for example:",
       `mkdir -p /tmp/job && cat > /tmp/job/main.py <<'${END_WORD}' && python3 /tmp/job/main.py`,
       'print("hello")',
@@ -90,6 +109,7 @@ export function systemNote(tools: Switches, work: string): string {
     // macOS keeps bash 3.2: what came with bash 4 fails there
     if (major && major < 4) lines.push("This bash is older than 4: ${var^^} and ${var,,}, associative arrays (declare -A), mapfile, |& and ** do not work in it.");
   } else if (tools.shell) lines.push(`run_command uses ${SHELL}.`, NEW_SHELL);
+  if (tools.shell) lines.push(SAVED);
   return lines.join("\n");
 }
 
@@ -114,7 +134,7 @@ export function builtinTools(tools: Switches): Tool[] {
   if (tools.files)
     list.push({
       name: "read_file",
-      description: "Read a text file.",
+      description: "Read a text file. Each line comes as its number, a tab, then the line.",
       inputSchema: {
         type: "object",
         properties: {
@@ -123,6 +143,23 @@ export function builtinTools(tools: Switches): Tool[] {
           limit: { type: "integer", description: "Number of lines to read." },
         },
         required: ["path"],
+      },
+      annotations: { readOnlyHint: true },
+    });
+  if (tools.files)
+    list.push({
+      name: "edit_file",
+      description:
+        "Change part of a text file: replace old_string with new_string. old_string is the file's text as it is (line breaks and indentation too, without read_file's line numbers) and must appear once in the file, unless replace_all is true.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          old_string: { type: "string", description: "The text to replace, exactly as the file has it." },
+          new_string: { type: "string", description: "The text to put in its place." },
+          replace_all: { type: "boolean", description: "Replace every place old_string appears, not only one. Default false." },
+        },
+        required: ["path", "old_string", "new_string"],
       },
     });
   if (writes(tools))
@@ -144,6 +181,7 @@ export function builtinTools(tools: Switches): Tool[] {
       name: "list_directory",
       description: "List the files and folders in a folder.",
       inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      annotations: { readOnlyHint: true },
     });
   return list;
 }
@@ -198,6 +236,11 @@ export async function callBuiltin(name: string, args: Record<string, unknown>, w
         log.info(`reading ${path}${offset !== undefined || limit !== undefined ? ` (offset ${offset ?? 1}, limit ${limit ?? "none"})` : ""}`);
         return await readText(path, offset, limit);
       }
+      case "edit_file": {
+        const path = resolvePath(required(args, "path"), work);
+        log.info(`editing ${path}`);
+        return await editText(path, required(args, "old_string"), required(args, "new_string"), args.replace_all === true || args.replace_all === "true");
+      }
       case "write_file": {
         const path = resolvePath(required(args, "path"), work);
         const content = required(args, "content");
@@ -230,14 +273,80 @@ async function readText(path: string, offset?: number, limit?: number): Promise<
   const buf = await readFile(path);
   if (buf.subarray(0, 8192).includes(0)) return text(`${path} is a binary file (${info.size} bytes).`, true);
   const content = buf.toString("utf8");
-  if (offset === undefined && limit === undefined) return text(content);
-  // the newline that ends the last line does not start another one
-  const lines = content.endsWith("\n") ? content.slice(0, -1).split("\n") : content.split("\n");
+  if (!content) return text(`${path} is empty.`);
+  const lines = linesOf(content);
   if (limit !== undefined && limit < 1) return text('"limit" must be 1 or more.', true);
   const from = Math.max(1, offset ?? 1);
   if (from > lines.length) return text(`${path} has ${lines.length} lines; there is no line ${from}.`, true);
   const to = limit === undefined ? lines.length : Math.min(lines.length, from + limit - 1);
-  return text(`[lines ${from}-${to} of ${lines.length}]\n${lines.slice(from - 1, to).join("\n")}`);
+  const numbered = numberLines(lines, from, to);
+  return text(from === 1 && to === lines.length ? numbered : `[lines ${from}-${to} of ${lines.length}]\n${numbered}`);
+}
+
+/** The lines of a text: the newline that ends the last line does not start another one. */
+function linesOf(content: string): string[] {
+  return (content.endsWith("\n") ? content.slice(0, -1) : content).split("\n");
+}
+
+/** Lines `from` to `to` (from 1), each as its number, a tab and the line, as cat -n shows them. */
+function numberLines(lines: string[], from: number, to: number): string {
+  const width = String(to).length;
+  const out: string[] = [];
+  for (let n = from; n <= to; n++) out.push(`${String(n).padStart(width)}\t${lines[n - 1]}`);
+  return out.join("\n");
+}
+
+/** A line as read_file shows it: Gemini copies the number into old_string now and then. */
+const NUMBERED = /^\s*\d+\t/;
+
+/**
+ * Replaces old_string with new_string in a text file: once, where it appears once, or everywhere with `all`. A
+ * file with CRLF line ends takes old_string and new_string with LF ends too (Gemini writes LF).
+ */
+async function editText(path: string, old: string, replacement: string, all: boolean): Promise<CallToolResult> {
+  if (!old) return text('"old_string" is empty. To write a new file, use run_command with a here-document (or write_file, where there is one).', true);
+  if (old === replacement) return text('"old_string" and "new_string" are the same: nothing to change.', true);
+  const info = await stat(path);
+  if (info.isDirectory()) return text(`${path} is a folder.`, true);
+  if (!info.isFile()) return text(`${path} is not a regular file.`, true);
+  if (info.size > READ_LIMIT) return text(`${path} has ${info.size} bytes; files over ${READ_LIMIT} bytes are not edited.`, true);
+  const buf = await readFile(path);
+  if (buf.subarray(0, 8192).includes(0)) return text(`${path} is a binary file (${info.size} bytes).`, true);
+  const content = buf.toString("utf8");
+  let find = old;
+  let put = replacement;
+  if (!content.includes(find) && content.includes("\r\n") && !find.includes("\r")) {
+    find = old.replace(/\n/g, "\r\n");
+    put = replacement.replace(/\r?\n/g, "\r\n");
+  }
+  const at: number[] = [];
+  for (let i = content.indexOf(find); i >= 0; i = content.indexOf(find, i + find.length)) at.push(i);
+  if (!at.length) {
+    const numbered = old.split("\n").some((l) => NUMBERED.test(l));
+    return text(
+      `"old_string" is not in ${path}. ` +
+        (numbered
+          ? "It seems to carry read_file's line numbers: leave out the number and the tab in front of each line."
+          : "Read that part of the file again (read_file with offset and limit) and copy it exactly, with its indentation and line breaks."),
+      true,
+    );
+  }
+  const lineAt = (i: number) => content.slice(0, i).split("\n").length;
+  if (at.length > 1 && !all)
+    return text(
+      `"old_string" appears ${at.length} times in ${path}, at lines ${at.slice(0, 10).map(lineAt).join(", ")}${at.length > 10 ? ", ..." : ""}. ` +
+        'Take in more lines around the one to change until it appears once, or set "replace_all" to change every one.',
+      true,
+    );
+  const updated = all ? content.split(find).join(put) : content.slice(0, at[0]) + put + content.slice(at[0] + find.length);
+  await writeFile(path, updated);
+  // the changed lines with two around them, as they are now, to check without reading the file again
+  const lines = linesOf(updated);
+  const first = lineAt(at[0]);
+  const from = Math.max(1, first - 2);
+  const to = Math.min(lines.length, first + put.split("\n").length + 1);
+  const count = all ? `${at.length} place${at.length > 1 ? "s" : ""}` : "1 place";
+  return text(`Changed ${count} in ${path}. Lines ${from}-${to} of ${lines.length} now${all && at.length > 1 ? " (around the first place)" : ""}:\n${numberLines(lines, from, to)}`);
 }
 
 async function listDirectory(path: string): Promise<CallToolResult> {
@@ -256,6 +365,120 @@ async function listDirectory(path: string): Promise<CallToolResult> {
   const lines = rows.map((r) => r.line);
   if (entries.length > LIST_LIMIT) lines.push(`... and ${entries.length - LIST_LIMIT} more`);
   return text(lines.length ? `${path}\n${lines.join("\n")}` : `${path} is empty.`);
+}
+
+/** One output stream as the result shows it: its start and its end, OUTPUT_PART characters of each. */
+class Kept {
+  total = 0;
+  private head = "";
+  private tail = "";
+
+  add(chunk: string): void {
+    this.total += chunk.length;
+    if (this.head.length < OUTPUT_PART) {
+      const room = OUTPUT_PART - this.head.length;
+      this.head += chunk.slice(0, room);
+      chunk = chunk.slice(room);
+    }
+    if (!chunk) return;
+    this.tail += chunk;
+    // trimmed now and then, not at each chunk
+    if (this.tail.length > 2 * OUTPUT_PART) this.tail = this.tail.slice(-OUTPUT_PART);
+  }
+
+  text(): string {
+    const tail = this.tail.slice(-OUTPUT_PART);
+    const cut = this.total - this.head.length - tail.length;
+    if (cut <= 0) return this.head + tail;
+    return `${this.head}\n...[${cut.toLocaleString("en-US")} characters cut from the middle; the whole output is in the file named above]\n${tail}`;
+  }
+}
+
+/**
+ * The whole output of a command, stdout and stderr as they came, in a file once it is over SAVE_FROM characters
+ * (until then in memory). Only the user can read the file.
+ */
+class Saved {
+  private chunks: string[] = [];
+  private size = 0;
+  private lines = 0;
+  private endsWithNewline = true;
+  private stream: WriteStream | null = null;
+  private path = "";
+  private full = false;
+  private failed = "";
+  private readonly log: Logger;
+
+  constructor(log: Logger) {
+    this.log = log;
+  }
+
+  add(chunk: string): void {
+    this.size += chunk.length;
+    for (let i = chunk.indexOf("\n"); i >= 0; i = chunk.indexOf("\n", i + 1)) this.lines++;
+    this.endsWithNewline = chunk.endsWith("\n");
+    if (this.failed) return;
+    if (!this.stream) {
+      this.chunks.push(chunk);
+      if (this.size <= SAVE_FROM) return;
+      this.open();
+      if (!this.stream) return;
+      for (const c of this.chunks) this.write(c);
+      this.chunks = [];
+      return;
+    }
+    this.write(chunk);
+  }
+
+  private open(): void {
+    try {
+      mkdirSync(OUTPUT_DIR, { recursive: true, mode: 0o700 });
+      this.path = join(OUTPUT_DIR, `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.txt`);
+      this.stream = createWriteStream(this.path, { mode: 0o600 });
+      this.stream.on("error", (e) => {
+        this.failed = message(e);
+      });
+      this.log.info(`the output is over ${SAVE_FROM} characters: saving the whole of it to ${this.path}`);
+      void pruneOutputs(this.log);
+    } catch (e) {
+      this.failed = message(e);
+      this.chunks = [];
+    }
+  }
+
+  private write(chunk: string): void {
+    if (this.full || !this.stream) return;
+    if (this.stream.bytesWritten + this.stream.writableLength + chunk.length > SAVE_LIMIT) {
+      this.full = true;
+      this.stream.write(`\n...[the output went on; it is saved up to ${SAVE_LIMIT / 1024 / 1024} MB]\n`);
+      return;
+    }
+    this.stream.write(chunk);
+  }
+
+  /** The line that names the file for the result, once the file is written; "" when nothing was saved. */
+  async close(): Promise<string> {
+    const stream = this.stream;
+    if (!stream) return this.failed ? `(The whole output could not be saved: ${this.failed})` : "";
+    await new Promise<void>((r) => stream.end(r));
+    if (this.failed) return `(The whole output could not be saved: ${this.failed})`;
+    const lines = this.lines + (this.endsWithNewline ? 0 : 1);
+    return `The whole output (${this.size.toLocaleString("en-US")} characters, ${lines.toLocaleString("en-US")} line${lines === 1 ? "" : "s"}${this.full ? `, saved up to ${SAVE_LIMIT / 1024 / 1024} MB` : ""}), stdout and stderr as they came, is in ${this.path}`;
+  }
+}
+
+/** Deletes the saved outputs older than a day. */
+async function pruneOutputs(log: Logger): Promise<void> {
+  try {
+    const now = Date.now();
+    for (const name of await readdir(OUTPUT_DIR)) {
+      const path = join(OUTPUT_DIR, name);
+      const info = await stat(path).catch(() => null);
+      if (info?.isFile() && now - info.mtimeMs > SAVED_FOR_MS) await rm(path, { force: true });
+    }
+  } catch (e) {
+    log.warn(`could not delete the old outputs in ${OUTPUT_DIR}: ${message(e)}`);
+  }
 }
 
 /** Commands that run now: the server stops them when it stops (they run in their own process group). */
@@ -303,19 +526,21 @@ async function runCommand(command: string, dir: string, timeoutSec: number, sign
     });
     running.add(child);
     if (child.pid) log.info(`started: process ${child.pid}`);
-    let out = "";
-    let err = "";
-    let total = 0;
+    const out = new Kept();
+    const err = new Kept();
+    const saved = new Saved(log);
     let stopped: "" | "time" | "cancel" = "";
     let finished = false;
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    const take = (cur: string, chunk: string) => {
-      total += chunk.length;
-      return cur.length < OUTPUT_LIMIT ? cur + chunk : cur;
-    };
-    child.stdout.on("data", (c: string) => (out = take(out, c)));
-    child.stderr.on("data", (c: string) => (err = take(err, c)));
+    child.stdout.on("data", (c: string) => {
+      out.add(c);
+      saved.add(c);
+    });
+    child.stderr.on("data", (c: string) => {
+      err.add(c);
+      saved.add(c);
+    });
     const finish = (result: CallToolResult) => {
       if (finished) return;
       finished = true;
@@ -325,16 +550,20 @@ async function runCommand(command: string, dir: string, timeoutSec: number, sign
       child.stdout.destroy();
       child.stderr.destroy();
       if (script) void rm(dirname(script), { recursive: true, force: true }).catch((e: unknown) => log.warn(`could not delete ${script}: ${message(e)}`));
-      done(result);
+      // the file is complete before the answer names it
+      void saved.close().then((note) => {
+        const r = result.content[0];
+        if (note && r?.type === "text") r.text = r.text.replace("\n", `\n${note}\n`);
+        done(result);
+      });
     };
     const report = (code: number | null, sig: NodeJS.Signals | null) => {
-      const cut = (s: string) => (s.length > OUTPUT_LIMIT ? `${s.slice(0, OUTPUT_LIMIT)}\n...[output cut at ${OUTPUT_LIMIT} of ${total} characters]` : s);
       const head =
         stopped === "time" ? `Stopped after ${limitMs / 1000} s (time limit).` : stopped === "cancel" ? "Stopped: the call was cancelled." : `exit code: ${code ?? sig}`;
       const parts = [head];
-      if (out) parts.push(`--- stdout ---\n${cut(out).replace(/\n$/, "")}`);
-      if (err) parts.push(`--- stderr ---\n${cut(err).replace(/\n$/, "")}`);
-      if (!out && !err) parts.push("(no output)");
+      if (out.total) parts.push(`--- stdout ---\n${out.text().replace(/\n$/, "")}`);
+      if (err.total) parts.push(`--- stderr ---\n${err.text().replace(/\n$/, "")}`);
+      if (!out.total && !err.total) parts.push("(no output)");
       finish(text(parts.join("\n"), stopped !== ""));
     };
     const stop = (why: "time" | "cancel") => {

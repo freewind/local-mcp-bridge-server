@@ -1,6 +1,6 @@
 {
   "name": "local-mcp-bridge-server",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Local MCP server for the Gemini MCP Bridge Chrome extension: your computer's shell and files, plus the MCP servers you list",
   "type": "module",
   "license": "MIT",
