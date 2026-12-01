@@ -283,9 +283,11 @@ async function readText(path: string, offset?: number, limit?: number): Promise<
   return text(from === 1 && to === lines.length ? numbered : `[lines ${from}-${to} of ${lines.length}]\n${numbered}`);
 }
 
-/** The lines of a text: the newline that ends the last line does not start another one. */
+/** The lines of a text, without their ends (LF or CRLF): the newline that ends the last line does not start another one. */
 function linesOf(content: string): string[] {
-  return (content.endsWith("\n") ? content.slice(0, -1) : content).split("\n");
+  const lines = content.split(/\r?\n/);
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  return lines;
 }
 
 /** Lines `from` to `to` (from 1), each as its number, a tab and the line, as cat -n shows them. */

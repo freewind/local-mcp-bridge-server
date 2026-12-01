@@ -338,8 +338,11 @@ describe("tools", () => {
     assert.match((await call("edit_file", { path: join(dir, "nope.txt"), old_string: "a", new_string: "b" })).text, /ENOENT/);
     // a file with CRLF line ends keeps them
     writeFileSync(f, "x\r\ny\r\nz\r\n");
-    await call("edit_file", { path: f, old_string: "x\ny", new_string: "x\ny2\ny3" });
+    const crlf = await call("edit_file", { path: f, old_string: "x\ny", new_string: "x\ny2\ny3" });
     assert.equal(readFileSync(f, "utf8"), "x\r\ny2\r\ny3\r\nz\r\n");
+    // and its lines are shown without the carriage returns, by edit_file and by read_file
+    assert.equal(crlf.text, `Changed 1 place in ${f}. Lines 1-4 of 4 now:\n1\tx\n2\ty2\n3\ty3\n4\tz`);
+    assert.equal((await call("read_file", { path: f })).text, "1\tx\n2\ty2\n3\ty3\n4\tz");
   });
 
   it("runs bash, whatever $SHELL and /bin/sh are", { skip: WIN && "cmd.exe on Windows" }, async () => {
