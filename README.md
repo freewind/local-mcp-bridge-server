@@ -11,7 +11,7 @@ cd myproject && npx local-mcp-bridge-server
 The folder you start it in is its working folder: commands start there, and relative paths (below). Node.js 20 or later. The first start creates the config file with a random token, then prints what to enter in the extension's options:
 
 ```
-local-mcp-bridge-server 0.9.0
+local-mcp-bridge-server 0.9.1
   URL:    http://127.0.0.1:7341/mcp
   Token:  3q2-...
   Config: /home/you/.config/local-mcp-bridge-server/config.json (new)

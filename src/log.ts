@@ -36,10 +36,16 @@ export function short(v: unknown): string {
   return s.length > 400 ? `${s.slice(0, 397)}...` : s;
 }
 
-/** Text on one line with no control or direction characters (a terminal shows it as it is), at most `max` long. */
+/**
+ * Text on one line with no control or direction characters (a terminal shows it as it is), at most `max` long.
+ * Only as much of the start as it takes is looked at: a file of megabytes is not copied to show 200 characters.
+ */
 export function oneLine(s: string, max = 300): string {
-  const t = s.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
-  return t.length > max ? `${t.slice(0, max - 3)}...` : t;
+  for (let take = max * 4; ; take *= 4) {
+    const t = s.slice(0, take).replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
+    if (t.length > max) return `${t.slice(0, max - 3)}...`;
+    if (take >= s.length) return t;
+  }
 }
 
 export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));

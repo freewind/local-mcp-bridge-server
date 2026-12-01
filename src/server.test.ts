@@ -441,6 +441,10 @@ describe("the log", () => {
     // long arguments show their start and length; a line holds no control characters
     assert.equal(short({ content: "x".repeat(500), n: 1 }), `{"content":"${"x".repeat(120)}…(500 chars)","n":1}`);
     assert.equal(oneLine("a\n\tb\u001b[2J\u202ec  "), "a b [2J c");
+    // megabytes give what their start gives: only the start is looked at
+    assert.equal(oneLine(`${" \n".repeat(2000)}a  b${"x".repeat(4_000_000)}`, 10), "a bxxxx...");
+    assert.equal(oneLine(`a${" ".repeat(4_000_000)}b`, 200), "a b");
+    assert.equal(oneLine(" ".repeat(4_000_000), 200), "");
   });
 
   it("says what came, each step, and what went back, under the number of the request", async () => {
