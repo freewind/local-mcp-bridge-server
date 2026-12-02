@@ -12,11 +12,11 @@ import { message, oneLine, silent, type Logger } from "./log.ts";
 /** Characters of each of stdout and stderr in the result: this many of its start and as many of its end. */
 const OUTPUT_PART = 100_000;
 /** Output longer than this (stdout and stderr together) is also saved whole to a file the result names. */
-export const SAVE_FROM = 2_000;
+const SAVE_FROM = 2_000;
 /** A saved output stops growing here (a command that prints without end). */
 const SAVE_LIMIT = 50 * 1024 * 1024;
 /** Where the outputs are saved; each is deleted a day later (at the next save). */
-export const OUTPUT_DIR = join(tmpdir(), "local-mcp-bridge-server", "output");
+const OUTPUT_DIR = join(tmpdir(), "local-mcp-bridge-server", "output");
 const SAVED_FOR_MS = 24 * 60 * 60 * 1000;
 const READ_LIMIT = 4 * 1024 * 1024;
 const LIST_LIMIT = 1000;

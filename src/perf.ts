@@ -6,7 +6,7 @@
 import { appendFileSync, readFileSync, renameSync, statSync, type Stats } from "node:fs";
 import { dirname, join } from "node:path";
 
-export const PERF_MAX_BYTES = 1024 * 1024;
+const PERF_MAX_BYTES = 1024 * 1024;
 /** Bodies larger than this are refused (the extension sends a few lines every ten seconds). */
 export const PERF_BODY_LIMIT = 64 * 1024;
 const MAX_LINE = 2000;

@@ -100,7 +100,7 @@ function helloIn(body: unknown): { name: string; version: string } | undefined {
  * Gemini MCP Bridge before 0.11.0 tells the AI its own folder by itself, and reads the instruction files with
  * read_file: told by the server too, the AI would get them twice.
  */
-export function tellsFolderItself(client: { name: string; version: string }): boolean {
+function tellsFolderItself(client: { name: string; version: string }): boolean {
   if (client.name !== "gemini-mcp-bridge") return false;
   const [major, minor] = client.version.split(".").map(Number);
   return major === 0 && minor < 11;

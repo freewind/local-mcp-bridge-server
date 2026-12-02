@@ -118,7 +118,7 @@ The lines say which clicks, keys and frames took long on the page and how much o
   - It has no `Origin`, or a `chrome-extension://` one. Web pages always send their own `Origin`.
 - Whoever has the token can run commands as you. Keep it like a password. `--new-token` replaces it.
 - The token is the only lock, and it travels unencrypted. On a network you do not trust (a café, a shared office), close the port to other computers with the firewall of your system, or send it through an SSH tunnel.
-- The extension asks before each call by default. What Gemini writes can come from a web page or a document it read ("prompt injection"): keep `run_command` (and `write_file`, where it is there) on *Ask* in the extension unless you watch closely. `--no-shell` and `--no-files` turn the tools off on this side.
+- The extension runs a call as soon as Gemini writes it, unless you set that tool to *Ask* there (Gemini MCP Bridge 0.12.0 and later; before, every call waited for your **Run**). What Gemini writes can come from a web page or a document it read ("prompt injection"): set `run_command` and `edit_file` (and `write_file`, where it is there) to *Ask* in the extension unless you watch closely. `--no-shell` and `--no-files` turn the tools off on this side.
 - Your instruction files go to the maker of the AI. The server sends `GEMINI.md` of `~/.gemini` and of the working folder to the client, which puts them into the chat (see [above](#geminis-own-folder-and-instruction-files)). Keep in them only what you would paste into the chat yourself, or start the server with `--no-instruction-files`.
 
 ## Development

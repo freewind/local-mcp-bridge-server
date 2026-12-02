@@ -14,7 +14,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-export const HOME_DIR = ".gemini";
+const HOME_DIR = ".gemini";
 export const FILE = "GEMINI.md";
 /** Imports inside imports are read this deep; deeper, the @path stays as written. */
 const MAX_DEPTH = 5;
