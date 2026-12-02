@@ -6,8 +6,9 @@ import { after, describe, it } from "node:test";
 import { FILE_CHARS, findImports, instructionFile, instructionFilesThere, instructionNote } from "./memory.ts";
 
 const WIN = process.platform === "win32";
-// the real path: imports are held to the real folder of the first file (/var is a link to /private/var on macOS)
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "gmbs-memory-")));
+// the real path, as the system gives it: imports are held to the real folder of the first file (/var is a link to
+// /private/var on macOS, and the temp folder of Windows comes with a short name, RUNNER~1)
+const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "gmbs-memory-")));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 function write(path: string, text: string): string {
