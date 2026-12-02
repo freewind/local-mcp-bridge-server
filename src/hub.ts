@@ -11,6 +11,7 @@ import pkg from "../package.json" with { type: "json" };
 import { builtinTools, callBuiltin, systemNote } from "./builtin.ts";
 import type { Config, UpstreamConfig } from "./config.ts";
 import { message, oneLine, silent, type Logger } from "./log.ts";
+import { instructionNote } from "./memory.ts";
 import { NAME } from "./name.ts";
 
 export const VERSION = pkg.version;
@@ -146,10 +147,23 @@ export class Hub {
   private readonly log: Logger;
   /** The working folder: where commands start, and relative paths. */
   private readonly work: string;
+  /** The AI is told where its instructions and skills are (it has a tool to read them with). */
+  private readonly tellsFolder: boolean;
+  /** And gets its instruction files themselves. */
+  private readonly sendsFiles: boolean;
+  /** The home folder the AI's own folder is in (another one in the tests). */
+  private readonly home: string | undefined;
 
-  constructor(config: Config, log: Logger = silent, work = process.cwd()) {
+  /**
+   * `instructionFiles` false: the AI's instruction files do not go into the instructions (--no-instruction-files).
+   * `home`: where its own folder is looked for, instead of the home folder.
+   */
+  constructor(config: Config, log: Logger = silent, work = process.cwd(), opts: { instructionFiles?: boolean; home?: string } = {}) {
     this.log = log;
     this.work = work;
+    this.home = opts.home;
+    this.tellsFolder = config.tools.files || config.tools.shell;
+    this.sendsFiles = opts.instructionFiles !== false && config.tools.files;
     this.builtin = builtinTools(config.tools);
     this.builtinNames = new Set(this.builtin.map((t) => t.name));
     this.note = systemNote(config.tools, work);
@@ -174,10 +188,21 @@ export class Hub {
     return this.upstreams.flatMap((u) => u.tools.map((t) => ({ name: `${u.name}${SEPARATOR}${t.name}`, upstream: u, tool: t })));
   }
 
-  instructions(): string {
+  /**
+   * What the server says about itself at each hello: the computer, the tools, the pass-through servers, and the
+   * AI's own folder with its instruction files as they are now (memory.ts). `own` false: without the last, for a
+   * client that tells the AI its folder by itself.
+   */
+  async instructions(own = true): Promise<string> {
     const parts = [this.note];
     for (const u of this.upstreams) if (u.ok && u.instructions.trim()) parts.push(`Tools named ${u.name}${SEPARATOR}*: ${u.instructions.trim()}`);
+    if (own && this.tellsFolder) parts.push(await instructionNote(this.work, this.sendsFiles, this.home));
     return parts.join("\n");
+  }
+
+  /** Whether the instruction files go along (for the lines the server prints when it starts). */
+  get sendsInstructionFiles(): boolean {
+    return this.sendsFiles;
   }
 
   /** The pass-through servers that are not running, for the start report. */

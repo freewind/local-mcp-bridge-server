@@ -7,6 +7,7 @@ import { defaultConfigPath, loadConfig, validPort } from "./config.ts";
 import { listen } from "./http.ts";
 import { Hub, VERSION } from "./hub.ts";
 import { consoleLogger } from "./log.ts";
+import { instructionFilesThere } from "./memory.ts";
 import { NAME } from "./name.ts";
 import { perfLogPath, showPerf } from "./perf.ts";
 
@@ -21,7 +22,10 @@ Options:
   --port <n>       Port (default: from the config, 7341)
   --config <file>  Config file (default: ${defaultConfigPath()})
   --no-shell       Without the run_command tool
-  --no-files       Without read_file, list_directory (and write_file, there without bash or the shell)
+  --no-files       Without read_file, edit_file, list_directory (and write_file, there without bash or the shell)
+  --no-instruction-files
+                   Without Gemini's instruction files in what the AI is told: GEMINI.md of ~/.gemini and of the
+                   working folder, with what they import (they are not sent with --no-files either)
   --new-token      Make a new token (the extension then needs the new one)
   -h, --help       This text
   -v, --version    The version
@@ -48,6 +52,7 @@ async function main(): Promise<void> {
       config: { type: "string" },
       "no-shell": { type: "boolean" },
       "no-files": { type: "boolean" },
+      "no-instruction-files": { type: "boolean" },
       "new-token": { type: "boolean" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
@@ -77,7 +82,7 @@ async function main(): Promise<void> {
   process.on("uncaughtExceptionMonitor", (e) => log.error(`the server stops on an error of its own: ${e.stack ?? e.message}`));
   // the folder npx was started in: commands start there, and relative paths ($HOME stays the home folder)
   const work = process.cwd();
-  const hub = new Hub({ ...config, tools }, log, work);
+  const hub = new Hub({ ...config, tools }, log, work, { instructionFiles: !values["no-instruction-files"] });
   // the port first: a second instance learns at once that it is taken
   const perfLog = perfLogPath(path);
   const http = await listen(hub, { port: listenPort, token: config.token, log, perfLog }).catch(async (e: NodeJS.ErrnoException) => {
@@ -101,6 +106,8 @@ async function main(): Promise<void> {
 
   await hub.start();
   const names = hub.listTools().map((t) => t.name);
+  // which instruction files the AI gets now (they are read anew for each conversation)
+  const told = hub.sendsInstructionFiles ? await instructionFilesThere(work) : [];
   // the token goes only to a terminal, not into a file or a pipe the output is sent to
   const token = process.stdout.isTTY ? config.token : `(not printed here; run: ${NAME} token)`;
   const out = [
@@ -111,6 +118,7 @@ async function main(): Promise<void> {
     `  Perf:   ${perfLog} (when the extension's performance log is on)`,
     `  Folder: ${work} (the working folder: commands start here, and relative paths)`,
     `  Tools:  ${names.length ? names.join(", ") : "none"}`,
+    `  Told:   ${hub.sendsInstructionFiles ? (told.length ? `${told.join(", ")} (Gemini's instruction files go to the AI, with what they import)` : "no GEMINI.md in ~/.gemini or in the working folder now") : "no instruction files (turned off)"}`,
     ...hub.notRunning().map((s) => `  Not running yet: ${s.name}${s.error ? ` (${s.error})` : " (starting)"}`),
     "",
     "In Chrome: click the Gemini MCP Bridge icon > Settings, and enter the URL and the token.",

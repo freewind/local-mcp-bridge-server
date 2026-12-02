@@ -33,7 +33,7 @@ function config(extra: Partial<Config> = {}): Config {
 
 before(async () => {
   writeFileSync(join(dir, "hello.txt"), "line1\nline2\nline3\n");
-  hub = new Hub(config());
+  hub = new Hub(config(), undefined, undefined, { home: dir });
   await hub.start();
   http = await listen(hub, { port: 0, token: TOKEN });
   url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
@@ -54,7 +54,7 @@ function capture(): { log: Logger; lines: string[] } {
 
 /** A hub of its own for one test, closed even when the test fails (its child processes would keep the run alive). */
 async function withHub(cfg: Config, fn: (h: Hub) => void | Promise<void>, start = true): Promise<void> {
-  const h = new Hub(cfg);
+  const h = new Hub(cfg, undefined, undefined, { home: dir });
   try {
     if (start) await h.start();
     await fn(h);
@@ -126,16 +126,16 @@ describe("tools", () => {
   });
 
   it("leaves out the tools turned off, and does not tell Gemini about them", async () => {
-    const h = new Hub(config({ tools: { shell: false, files: true }, mcpServers: { off: { ...upstream(), disabled: true } } }));
+    const h = new Hub(config({ tools: { shell: false, files: true }, mcpServers: { off: { ...upstream(), disabled: true } } }), undefined, undefined, { home: dir });
     assert.deepEqual(
       h.listTools().map((t) => t.name),
       ["read_file", "edit_file", "write_file", "list_directory"],
     );
-    assert.doesNotMatch(h.instructions(), /run_command/);
+    assert.doesNotMatch(await h.instructions(), /run_command/);
     const r = await h.callTool("run_command", { command: "echo no" });
     assert.equal(r.isError, true);
     assert.match(textOf(r), /Unknown tool: run_command/);
-    assert.doesNotMatch(new Hub(config({ tools: { shell: false, files: false }, mcpServers: {} })).instructions(), /Relative paths/);
+    assert.doesNotMatch(await new Hub(config({ tools: { shell: false, files: false }, mcpServers: {} })).instructions(), /Relative paths|Your own folder/);
     // write_file only where run_command cannot write a file: without the shell (above), or without bash (cmd.exe)
     const names = (tools: { shell: boolean; files: boolean }) => new Hub(config({ tools, mcpServers: {} })).listTools().map((t) => t.name);
     assert.equal(names({ shell: true, files: true }).includes("write_file"), !RUNS_BASH);
@@ -175,13 +175,45 @@ describe("tools", () => {
     assert.ok(timedOut.length < 600, "cut short, on one line");
   });
 
+  it("tells the AI its own folder and gives its instruction files at each hello, but not to an extension that does so itself", async () => {
+    const hello = async (name: string, version: string) => {
+      const c = new Client({ name, version });
+      await c.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
+      try {
+        return c.getInstructions() ?? "";
+      } finally {
+        await c.close();
+      }
+    };
+    mkdirSync(join(dir, ".gemini"));
+    writeFileSync(join(dir, ".gemini", "GEMINI.md"), "Answer in Korean.\n");
+    const told = await hello("gemini-mcp-bridge", "0.11.0");
+    assert.match(told, /\nYour own folder on my computer is ~\/\.gemini: your standing instructions are in ~\/\.gemini\/GEMINI\.md, /);
+    assert.match(told, /\n----- ~\/\.gemini\/GEMINI\.md -----\nAnswer in Korean\.\n----- end of ~\/\.gemini\/GEMINI\.md -----$/);
+    // as it is now: read at each hello
+    writeFileSync(join(dir, ".gemini", "GEMINI.md"), "Answer in French.\n");
+    assert.match(await hello("another-client", "3.0.0"), /\nAnswer in French\.\n/);
+    // before 0.11.0 the extension tells the folder and reads the files by itself
+    for (const version of ["0.10.0", "0.9.0", "0.7.0"]) assert.doesNotMatch(await hello("gemini-mcp-bridge", version), /Your own folder|Answer in French/, version);
+    rmSync(join(dir, ".gemini"), { recursive: true });
+    // turned off, or without the file tools: where the folder is, not the files
+    writeFileSync(join(dir, "GEMINI.md"), "A file in a working folder.\n");
+    for (const h of [new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir, instructionFiles: false }), new Hub(config({ tools: { shell: true, files: false }, mcpServers: {} }), undefined, dir, { home: dir })]) {
+      const note = await h.instructions();
+      assert.match(note, /\nYour own folder on my computer is ~\/\.gemini: .* come first where they differ from yours\.$/);
+      assert.equal(h.sendsInstructionFiles, false);
+    }
+    assert.match(await new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir }).instructions(), /\n----- GEMINI\.md in the working folder -----\nA file in a working folder\.\n/);
+    rmSync(join(dir, "GEMINI.md"));
+  });
+
   it("starts commands and relative paths in the working folder; ~ and $HOME stay the home folder", async () => {
     mkdirSync(join(dir, "work", "sub"), { recursive: true });
     // the real path: a command's cwd comes back resolved (/var is a link to /private/var on macOS)
     const work = realpathSync(join(dir, "work"));
     writeFileSync(join(work, "sub", "a.txt"), "in the project\n");
-    const h = new Hub(config({ mcpServers: {} }), undefined, work);
-    const note = h.instructions();
+    const h = new Hub(config({ mcpServers: {} }), undefined, work, { home: dir });
+    const note = await h.instructions();
     assert.ok(note.includes(`\nWorking folder: ${work}. Relative paths in the tools start there`), note);
     // the user calls it "the workspace" in the chat: the AI is told which folder that is
     assert.ok(note.includes('~ is the home folder. When the user says "the workspace" (in any language), they mean this folder.\n'), note);

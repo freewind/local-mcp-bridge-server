@@ -38,8 +38,9 @@ export interface ListenOptions {
   perfLog?: string;
 }
 
-function mcpServerFor(hub: Hub, log: Logger): Server {
-  const server = new Server({ name: NAME, version: VERSION }, { capabilities: { tools: {} }, instructions: hub.instructions() });
+/** `instructions`: what the server says about itself, for a request that says hello (only that one is answered with them). */
+function mcpServerFor(hub: Hub, log: Logger, instructions: string | undefined): Server {
+  const server = new Server({ name: NAME, version: VERSION }, { capabilities: { tools: {} }, instructions });
   server.setRequestHandler(ListToolsRequestSchema, () => {
     const tools = hub.listTools();
     log.info(`listed ${tools.length} tools`);
@@ -82,6 +83,27 @@ async function readBody(req: IncomingMessage, limit: number): Promise<string | n
     if (size <= limit) chunks.push(c);
   }
   return size > limit ? null : Buffer.concat(chunks).toString("utf8");
+}
+
+/** Who says hello in a body (the client of an initialize message), or undefined when no one does. */
+function helloIn(body: unknown): { name: string; version: string } | undefined {
+  for (const m of Array.isArray(body) ? body : [body]) {
+    if (typeof m !== "object" || m === null || (m as { method?: unknown }).method !== "initialize") continue;
+    const client = (m as { params?: { clientInfo?: { name?: unknown; version?: unknown } } }).params?.clientInfo;
+    const text = (v: unknown) => (typeof v === "string" ? v : "");
+    return { name: text(client?.name), version: text(client?.version) };
+  }
+  return undefined;
+}
+
+/**
+ * Gemini MCP Bridge before 0.11.0 tells the AI its own folder by itself, and reads the instruction files with
+ * read_file: told by the server too, the AI would get them twice.
+ */
+export function tellsFolderItself(client: { name: string; version: string }): boolean {
+  if (client.name !== "gemini-mcp-bridge") return false;
+  const [major, minor] = client.version.split(".").map(Number);
+  return major === 0 && minor < 11;
 }
 
 /** What a body asks for, on one line: the method of each message, and for a tool call the tool and its arguments. */
@@ -168,7 +190,8 @@ async function mcpRequest(hub: Hub, req: IncomingMessage, res: ServerResponse, l
   }
   log.info(`← ${describe(parsed)} · ${Buffer.byteLength(body)} bytes from ${from(req)}`);
   const sent = watchReply(res);
-  const server = mcpServerFor(hub, log);
+  const hello = helloIn(parsed);
+  const server = mcpServerFor(hub, log, hello ? await hub.instructions(!tellsFolderItself(hello)) : undefined);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   transport.onerror = (e) => log.error(`transport: ${message(e)}`);
   res.on("finish", () => {

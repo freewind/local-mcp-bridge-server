@@ -11,13 +11,14 @@ cd myproject && npx local-mcp-bridge-server
 The folder you start it in is its working folder: commands start there, and relative paths (below). Node.js 20 or later. The first start creates the config file with a random token, then prints what to enter in the extension's options:
 
 ```
-local-mcp-bridge-server 0.11.0
+local-mcp-bridge-server 0.12.0
   URL:    http://127.0.0.1:7341/mcp
   Token:  3q2-...
   Config: /home/you/.config/local-mcp-bridge-server/config.json (new)
   Perf:   /home/you/.config/local-mcp-bridge-server/perf.log (when the extension's performance log is on)
   Folder: /home/you/myproject (the working folder: commands start here, and relative paths)
   Tools:  run_command, read_file, edit_file, list_directory
+  Told:   /home/you/.gemini/GEMINI.md (Gemini's instruction files go to the AI, with what they import)
 ```
 
 Leave the window open while you use the extension. Every request shows up there as it comes (see *Log* below).
@@ -32,12 +33,38 @@ Leave the window open while you use the extension. Every request shows up there 
 | `list_directory` | Lists a folder (at most 1000 entries); links show as what they point to. |
 | `write_file` | Only where `run_command` cannot write a file: without bash (`cmd.exe` on Windows) and with `--no-shell`. Writes a text file, or adds to its end. Missing folders are created. |
 
-Paths may be absolute, start with `~` (your home folder), or be relative to the working folder, the folder the server was started in. Only the starting folder changes: `$HOME` and `~` stay your home folder. The server also tells Gemini, in its MCP instructions, your operating system, your home folder, the working folder and your shell, so that Gemini writes paths and commands that work, and that each `run_command` starts anew in the working folder (a `cd` does not carry over to the next call). It also tells Gemini that "the workspace", when you say it in the chat, is the working folder, that read_file's line numbers are not part of the file, to change part of a file with `edit_file` instead of writing it again, and where the whole output of a long command is. `read_file` and `list_directory` say that they only read (MCP's `readOnlyHint`): the extension runs such calls of one reply side by side. To work in another folder, start the server there: the extension tells the AI with a message soon after (it asks the server again once its list is half a minute old, or at once with its **Refresh**). The extension tells the AI where its own instructions and skills are, in your home folder and in the working folder, and sends the two instruction files with its instructions: see [Its own folder and instructions](https://github.com/somebodil/gemini-mcp-bridge#its-own-folder-and-instructions).
+Paths may be absolute, start with `~` (your home folder), or be relative to the working folder, the folder the server was started in. Only the starting folder changes: `$HOME` and `~` stay your home folder. The server also tells Gemini, in its MCP instructions, your operating system, your home folder, the working folder and your shell, so that Gemini writes paths and commands that work, and that each `run_command` starts anew in the working folder (a `cd` does not carry over to the next call). It also tells Gemini that "the workspace", when you say it in the chat, is the working folder, that read_file's line numbers are not part of the file, to change part of a file with `edit_file` instead of writing it again, and where the whole output of a long command is. `read_file` and `list_directory` say that they only read (MCP's `readOnlyHint`): the extension runs such calls of one reply side by side. To work in another folder, start the server there: the extension tells the AI with a message soon after (it asks the server again once its list is half a minute old, or at once with its **Refresh**).
+
+## Gemini's own folder and instruction files
+
+The server tells the AI, in its MCP instructions, where Gemini's own folder on your computer is, the one its agent on the command line (Gemini CLI) uses, and where the project's own instructions and skills are: in the working folder. Where the two differ, the project's come first.
+
+| Folder | Instructions | Skills | The project's, in the working folder |
+|---|---|---|---|
+| `~/.gemini` | `~/.gemini/GEMINI.md` | `~/.gemini/skills` | `GEMINI.md`, `.gemini/skills` |
+
+The two instruction files themselves go along, as they are when a conversation starts (the server reads them each time a client says hello): the AI has them from the first message, without a call of its own. A file that is not there, or is empty, is left out. The skills the AI reads with the tools when it needs them, like any other file.
+
+**Imports.** A file may pull in others with `@` and a path, as the Gemini CLI reads them:
+
+```markdown
+# My instructions
+@./style.md
+@docs/testing.md
+```
+
+- The `@` stands at the start of the file or after a space, a tab or a line break; the path runs to the next of those and starts with `.`, `/` or a letter. It is relative to the folder of the file that holds it.
+- The imported file takes the place of the `@path`, between two comments that name it (`<!-- Imported from: ./style.md -->` ... `<!-- End of import from: ./style.md -->`). It may import files too, five files deep; a file is taken once.
+- An `@` in code (between backticks) is no import. A word after an `@` that names no file stays as written (`@someone`); a path that names no file leaves `<!-- Import failed: ./x.md - no such file -->`.
+- **An import reaches only into the folder of the first file**, links followed: the project's `GEMINI.md` into the working folder, yours into `~/.gemini`. These files go to the AI of a chat page, that is to its maker's servers, and the `GEMINI.md` of a project someone else wrote must not pull in a key from your home folder.
+- A file that is over 20,000 characters with what it imports is only named, for the AI to read with the tools.
+
+`--no-instruction-files` leaves the files out (the AI is still told where they are); so does `--no-files`. The first lines the server prints say which files it found (`Told:`). Gemini MCP Bridge before 0.11.0 read the two files by itself: to it the server sends neither.
 
 ## Options
 
 ```
-local-mcp-bridge-server [--port <n>] [--config <file>] [--no-shell] [--no-files] [--new-token]
+local-mcp-bridge-server [--port <n>] [--config <file>] [--no-shell] [--no-files] [--no-instruction-files] [--new-token]
 local-mcp-bridge-server token | perf-log
 ```
 
@@ -92,6 +119,7 @@ The lines say which clicks, keys and frames took long on the page and how much o
 - Whoever has the token can run commands as you. Keep it like a password. `--new-token` replaces it.
 - The token is the only lock, and it travels unencrypted. On a network you do not trust (a café, a shared office), close the port to other computers with the firewall of your system, or send it through an SSH tunnel.
 - The extension asks before each call by default. What Gemini writes can come from a web page or a document it read ("prompt injection"): keep `run_command` (and `write_file`, where it is there) on *Ask* in the extension unless you watch closely. `--no-shell` and `--no-files` turn the tools off on this side.
+- Your instruction files go to the maker of the AI. The server sends `GEMINI.md` of `~/.gemini` and of the working folder to the client, which puts them into the chat (see [above](#geminis-own-folder-and-instruction-files)). Keep in them only what you would paste into the chat yourself, or start the server with `--no-instruction-files`.
 
 ## Development
 
