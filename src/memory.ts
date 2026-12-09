@@ -13,6 +13,8 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { DEFAULT_SKILLS_DIR } from "./config.ts";
+import { displayPath, formatSkillsIndex, loadSkillsIndex, resolveSkillsDir } from "./skills.ts";
 
 const HOME_DIR = ".gemini";
 export const FILE = "GEMINI.md";
@@ -130,12 +132,13 @@ const short = (path: string, home: string) => (inside(home, path) ? `~${sep}${re
  * instruction files themselves where there are (`files` false: where they are only). The AI has them from the
  * first message this way, without a call of its own.
  */
-export async function instructionNote(work: string, files = true, home = homedir()): Promise<string> {
+export async function instructionNote(work: string, files = true, home = homedir(), skillsDir = DEFAULT_SKILLS_DIR): Promise<string> {
   const own = join(home, HOME_DIR, FILE);
   const project = join(work, FILE);
   const ownName = short(own, home);
+  const skillsDisplay = displayPath(resolveSkillsDir(skillsDir, home, work), home);
   const lines = [
-    `Your own folder on my computer is ~/${HOME_DIR}: your standing instructions are in ${ownName}, your skills in ~/${HOME_DIR}/skills ` +
+    `Your own folder on my computer is ~/${HOME_DIR}: your standing instructions are in ${ownName}, your global skills in ${skillsDisplay} ` +
       "(a folder for each skill, whose SKILL.md says when and how to use it). " +
       `In the working folder, ${FILE} and ${HOME_DIR}/skills (where there are) are that project's own instructions and skills, and come first where they differ from yours.`,
   ];
@@ -148,11 +151,13 @@ export async function instructionNote(work: string, files = true, home = homedir
     }
     lines.push(`${intro} Follow them:`, `----- ${name} -----`, text.replace(/\s+$/, ""), `----- end of ${name} -----`);
   };
-  const [ownText, projectText] = await Promise.all([instructionFile(own), instructionFile(project)]);
+  const [ownText, projectText, skills] = await Promise.all([instructionFile(own), instructionFile(project), loadSkillsIndex(skillsDir, home, work)]);
   show(ownName, ownText, `Your standing instructions, from ${ownName} as it is now.`);
   // started in Gemini's own folder: the two are one file
   const same = (await realpath(own).catch(() => own)) === (await realpath(project).catch(() => project));
   if (!same) show(`${FILE} in the working folder`, projectText, `This project's instructions, from ${FILE} in the working folder as it is now; they come first where they differ from yours.`);
+  const skillsIndex = formatSkillsIndex(skillsDir, skills, home, work);
+  if (skillsIndex) lines.push(skillsIndex);
   return lines.join("\n");
 }
 

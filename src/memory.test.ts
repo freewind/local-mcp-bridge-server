@@ -87,7 +87,7 @@ describe("imports of an instruction file", () => {
 
 describe("what the AI is told about its own folder", () => {
   const FOLDER =
-    "Your own folder on my computer is ~/.gemini: your standing instructions are in ~/.gemini/GEMINI.md, your skills in ~/.gemini/skills " +
+    "Your own folder on my computer is ~/.gemini: your standing instructions are in ~/.gemini/GEMINI.md, your global skills in ~/.agents/skills " +
     "(a folder for each skill, whose SKILL.md says when and how to use it). " +
     "In the working folder, GEMINI.md and .gemini/skills (where there are) are that project's own instructions and skills, and come first where they differ from yours.";
 
@@ -98,7 +98,9 @@ describe("what the AI is told about its own folder", () => {
     mkdirSync(work);
     assert.equal(await instructionNote(work, true, home), FOLDER);
     write("home0/.gemini/GEMINI.md", "Answer in Korean.\n");
+    write("home0/.agents/skills/demo/SKILL.md", "---\nname: demo\ndescription: Demo skill.\n---\nBody\n");
     assert.equal(await instructionNote(work, false, home), FOLDER);
+    assert.match(await instructionNote(work, true, home), /Available skills \(1 in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md with read_file when a task matches one\):\n- demo: Demo skill\.$/);
     assert.deepEqual(await instructionFilesThere(work, home), [join(home, ".gemini", "GEMINI.md")]);
   });
 

@@ -19,6 +19,7 @@ local-mcp-bridge-server 0.12.0
   Folder: /home/you/myproject (the working folder: commands start here, and relative paths)
   Tools:  run_command, read_file, edit_file, list_directory
   Told:   /home/you/.gemini/GEMINI.md (Gemini's instruction files go to the AI, with what they import)
+  Skills: 12 skills in ~/.agents/skills (sent to the AI)
 ```
 
 Leave the window open while you use the extension. Every request shows up there as it comes (see *Log* below).
@@ -41,9 +42,9 @@ The server tells the AI, in its MCP instructions, where Gemini's own folder on y
 
 | Folder | Instructions | Skills | The project's, in the working folder |
 |---|---|---|---|
-| `~/.gemini` | `~/.gemini/GEMINI.md` | `~/.gemini/skills` | `GEMINI.md`, `.gemini/skills` |
+| `~/.gemini` | `~/.gemini/GEMINI.md` | `~/.agents/skills` (configurable via `skillsDir`) | `GEMINI.md`, `.gemini/skills` |
 
-The two instruction files themselves go along, as they are when a conversation starts (the server reads them each time a client says hello): the AI has them from the first message, without a call of its own. A file that is not there, or is empty, is left out. The skills the AI reads with the tools when it needs them, like any other file.
+The two instruction files themselves go along, as they are when a conversation starts (the server reads them each time a client says hello): the AI has them from the first message, without a call of its own. A file that is not there, or is empty, is left out. For global skills (`~/.agents/skills/<name>/SKILL.md` by default, or `skillsDir` in `config.json`), the server also reads each skill's frontmatter `name` and `description` on each `initialize` and sends a compact index so the AI can read any matching `SKILL.md` with `read_file`.
 
 **Imports.** A file may pull in others with `@` and a path, as the Gemini CLI reads them:
 
@@ -64,7 +65,7 @@ The two instruction files themselves go along, as they are when a conversation s
 ## Options
 
 ```
-local-mcp-bridge-server [--port <n>] [--config <file>] [--no-shell] [--no-files] [--no-instruction-files] [--new-token]
+local-mcp-bridge-server [--port <n>] [--config <file>] [--skills-dir <dir>] [--no-shell] [--no-files] [--no-instruction-files] [--new-token]
 local-mcp-bridge-server token | perf-log
 ```
 
@@ -77,6 +78,7 @@ The config file is `~/.config/local-mcp-bridge-server/config.json` (on Windows `
   "port": 7341,
   "token": "…",
   "tools": { "shell": true, "files": true },
+  "skillsDir": "~/.agents/skills",
   "mcpServers": {
     "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] },
     "other": { "url": "http://127.0.0.1:9000/mcp", "headers": { "Authorization": "Bearer …" } }

@@ -205,6 +205,12 @@ describe("tools", () => {
     }
     assert.match(await new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir }).instructions(), /\n----- GEMINI\.md in the working folder -----\nA file in a working folder\.\n/);
     rmSync(join(dir, "GEMINI.md"));
+    // global skills index is sent from skillsDir on each initialize, and omitted when files/instructionFiles are off
+    mkdirSync(join(dir, ".agents", "skills", "alpha"), { recursive: true });
+    writeFileSync(join(dir, ".agents", "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: Alpha helper.\n---\n");
+    assert.match(await hello("gemini-mcp-bridge", "0.12.0"), /Available skills \(1 in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md with read_file when a task matches one\):\n- alpha: Alpha helper\.$/);
+    assert.doesNotMatch(await new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir, instructionFiles: false }).instructions(), /Available skills/);
+    rmSync(join(dir, ".agents"), { recursive: true });
   });
 
   it("starts commands and relative paths in the working folder; ~ and $HOME stay the home folder", async () => {
@@ -772,6 +778,8 @@ describe("config file", () => {
     wrong({ port: "8000" }, /"port" must be a number from 1 to 65535, not "8000"/);
     wrong({ port: 0 }, /"port" must be a number/);
     wrong({ tools: { shell: "yes" } }, /"tools\.shell" must be true or false/);
+    wrong({ skillsDir: "" }, /"skillsDir" must be a non-empty string/);
+    wrong({ skillsDir: 123 }, /"skillsDir" must be a non-empty string/);
     wrong({ mcpServers: [] }, /"mcpServers" must be an object/);
     wrong({ mcpServers: { x: null } }, /"mcpServers\.x" must be an object/);
     wrong({ mcpServers: { x: { args: [] } } }, /"mcpServers\.x" needs "command"/);
@@ -850,6 +858,7 @@ describe("command line", () => {
     assert.match(out, /URL: {4}http:\/\/127\.0\.0\.1:47123\/mcp/);
     assert.match(out, /Token: {2}\(not printed here; run: local-mcp-bridge-server token\)/, "no terminal: no token");
     assert.ok(out.includes(`Folder: ${work} (the working folder`), out);
+    assert.match(out, /Skills: /);
     const after = JSON.parse(readFileSync(path, "utf8")) as { port: number; token: string };
     assert.equal(after.port, before.port);
     assert.notEqual(after.token, before.token);

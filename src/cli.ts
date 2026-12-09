@@ -3,13 +3,14 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { stopAllCommands } from "./builtin.ts";
-import { defaultConfigPath, loadConfig, validPort } from "./config.ts";
+import { defaultConfigPath, DEFAULT_SKILLS_DIR, loadConfig, validPort } from "./config.ts";
 import { listen } from "./http.ts";
 import { Hub, VERSION } from "./hub.ts";
 import { consoleLogger } from "./log.ts";
 import { instructionFilesThere } from "./memory.ts";
 import { NAME } from "./name.ts";
 import { perfLogPath, showPerf } from "./perf.ts";
+import { displayPath, loadSkillsIndex, resolveSkillsDir } from "./skills.ts";
 
 const HELP = `${NAME} ${VERSION}: your computer's tools for chats on the web, through the Gemini MCP Bridge extension
 
@@ -21,11 +22,13 @@ Usage:
 Options:
   --port <n>       Port (default: from the config, 7341)
   --config <file>  Config file (default: ${defaultConfigPath()})
+  --skills-dir <dir>
+                   Global skills folder (default: from the config, ${DEFAULT_SKILLS_DIR})
   --no-shell       Without the run_command tool
   --no-files       Without read_file, edit_file, list_directory (and write_file, there without bash or the shell)
   --no-instruction-files
-                   Without Gemini's instruction files in what the AI is told: GEMINI.md of ~/.gemini and of the
-                   working folder, with what they import (they are not sent with --no-files either)
+                   Without Gemini's instruction files or skills index in what the AI is told: GEMINI.md of
+                   ~/.gemini and of the working folder, and skills in ${DEFAULT_SKILLS_DIR} (not sent with --no-files either)
   --new-token      Make a new token (the extension then needs the new one)
   -h, --help       This text
   -v, --version    The version
@@ -50,6 +53,7 @@ async function main(): Promise<void> {
     options: {
       port: { type: "string" },
       config: { type: "string" },
+      "skills-dir": { type: "string" },
       "no-shell": { type: "boolean" },
       "no-files": { type: "boolean" },
       "no-instruction-files": { type: "boolean" },
@@ -73,6 +77,8 @@ async function main(): Promise<void> {
 
   const { config, created } = loadConfig(path, { newToken: values["new-token"] });
   const listenPort = port(values.port, config.port);
+  if (values["skills-dir"] !== undefined && !values["skills-dir"].trim()) throw new Error("--skills-dir must not be empty");
+  const skillsDir = values["skills-dir"]?.trim() || config.skillsDir || DEFAULT_SKILLS_DIR;
   const tools = { shell: config.tools.shell && !values["no-shell"], files: config.tools.files && !values["no-files"] };
   const log = consoleLogger();
   // a console closed under the server: the server goes on without its log
@@ -82,7 +88,7 @@ async function main(): Promise<void> {
   process.on("uncaughtExceptionMonitor", (e) => log.error(`the server stops on an error of its own: ${e.stack ?? e.message}`));
   // the folder npx was started in: commands start there, and relative paths ($HOME stays the home folder)
   const work = process.cwd();
-  const hub = new Hub({ ...config, tools }, log, work, { instructionFiles: !values["no-instruction-files"] });
+  const hub = new Hub({ ...config, tools, skillsDir }, log, work, { instructionFiles: !values["no-instruction-files"] });
   // the port first: a second instance learns at once that it is taken
   const perfLog = perfLogPath(path);
   const http = await listen(hub, { port: listenPort, token: config.token, log, perfLog }).catch(async (e: NodeJS.ErrnoException) => {
@@ -106,8 +112,10 @@ async function main(): Promise<void> {
 
   await hub.start();
   const names = hub.listTools().map((t) => t.name);
-  // which instruction files the AI gets now (they are read anew for each conversation)
+  // which instruction files and skills the AI gets now (they are read anew for each conversation)
   const told = hub.sendsInstructionFiles ? await instructionFilesThere(work) : [];
+  const skills = hub.sendsInstructionFiles ? await loadSkillsIndex(skillsDir, undefined, work) : [];
+  const skillsDisplay = displayPath(resolveSkillsDir(skillsDir, undefined, work));
   // the token goes only to a terminal, not into a file or a pipe the output is sent to
   const token = process.stdout.isTTY ? config.token : `(not printed here; run: ${NAME} token)`;
   const out = [
@@ -119,6 +127,7 @@ async function main(): Promise<void> {
     `  Folder: ${work} (the working folder: commands start here, and relative paths)`,
     `  Tools:  ${names.length ? names.join(", ") : "none"}`,
     `  Told:   ${hub.sendsInstructionFiles ? (told.length ? `${told.join(", ")} (Gemini's instruction files go to the AI, with what they import)` : "no GEMINI.md in ~/.gemini or in the working folder now") : "no instruction files (turned off)"}`,
+    `  Skills: ${hub.sendsInstructionFiles ? (skills.length ? `${skills.length} skills in ${skillsDisplay} (sent to the AI)` : `no skills in ${skillsDisplay} now`) : `not sent (turned off; folder: ${skillsDisplay})`}`,
     ...hub.notRunning().map((s) => `  Not running yet: ${s.name}${s.error ? ` (${s.error})` : " (starting)"}`),
     "",
     "In Chrome: click the Gemini MCP Bridge icon > Settings, and enter the URL and the token.",

@@ -11,15 +11,18 @@ export type UpstreamConfig = (
   | { url: string; headers?: Record<string, string> }
 ) & { disabled?: boolean };
 
+export const DEFAULT_PORT = 7341;
+export const DEFAULT_SKILLS_DIR = "~/.agents/skills";
+
 export interface Config {
   port: number;
   token: string;
   tools: { shell: boolean; files: boolean };
+  /** Folder of global skills (each at `<skillsDir>/<name>/SKILL.md`). */
+  skillsDir?: string;
   /** Same shape as the "mcpServers" of other MCP clients, so that an existing list can be copied in. */
   mcpServers: Record<string, UpstreamConfig>;
 }
-
-const DEFAULT_PORT = 7341;
 
 /** Where the config file is when no --config is given. */
 export function defaultConfigPath(): string {
@@ -46,6 +49,9 @@ function check(raw: Record<string, unknown>, path: string): void {
       const v = (raw.tools as Record<string, unknown>)[k];
       if (v !== undefined && typeof v !== "boolean") bad(`"tools.${k}" must be true or false`);
     }
+  }
+  if (raw.skillsDir !== undefined && (typeof raw.skillsDir !== "string" || !raw.skillsDir.trim())) {
+    bad('"skillsDir" must be a non-empty string');
   }
   if (raw.mcpServers !== undefined) {
     if (!isRecord(raw.mcpServers)) bad('"mcpServers" must be an object of named servers');
@@ -81,6 +87,7 @@ export function loadConfig(path: string, opts: { newToken?: boolean } = {}): { c
     port: (raw.port as number | undefined) ?? DEFAULT_PORT,
     token: keepToken ? (raw.token as string) : randomBytes(24).toString("base64url"),
     tools: { shell: tools.shell !== false, files: tools.files !== false },
+    skillsDir: typeof raw.skillsDir === "string" ? raw.skillsDir.trim() : DEFAULT_SKILLS_DIR,
     mcpServers: (raw.mcpServers ?? {}) as Config["mcpServers"],
   };
   if (created || !keepToken) saveConfig(path, { ...raw, ...config });

@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { ToolListChangedNotificationSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../package.json" with { type: "json" };
 import { builtinTools, callBuiltin, systemNote } from "./builtin.ts";
-import type { Config, UpstreamConfig } from "./config.ts";
+import { DEFAULT_SKILLS_DIR, type Config, type UpstreamConfig } from "./config.ts";
 import { message, oneLine, silent, type Logger } from "./log.ts";
 import { instructionNote } from "./memory.ts";
 import { NAME } from "./name.ts";
@@ -153,6 +153,8 @@ export class Hub {
   private readonly sendsFiles: boolean;
   /** The home folder the AI's own folder is in (another one in the tests). */
   private readonly home: string | undefined;
+  /** The folder of global skills to index into MCP instructions. */
+  private readonly skillsDir: string;
 
   /**
    * `instructionFiles` false: the AI's instruction files do not go into the instructions (--no-instruction-files).
@@ -162,6 +164,7 @@ export class Hub {
     this.log = log;
     this.work = work;
     this.home = opts.home;
+    this.skillsDir = config.skillsDir?.trim() || DEFAULT_SKILLS_DIR;
     this.tellsFolder = config.tools.files || config.tools.shell;
     this.sendsFiles = opts.instructionFiles !== false && config.tools.files;
     this.builtin = builtinTools(config.tools);
@@ -196,7 +199,7 @@ export class Hub {
   async instructions(own = true): Promise<string> {
     const parts = [this.note];
     for (const u of this.upstreams) if (u.ok && u.instructions.trim()) parts.push(`Tools named ${u.name}${SEPARATOR}*: ${u.instructions.trim()}`);
-    if (own && this.tellsFolder) parts.push(await instructionNote(this.work, this.sendsFiles, this.home));
+    if (own && this.tellsFolder) parts.push(await instructionNote(this.work, this.sendsFiles, this.home, this.skillsDir));
     return parts.join("\n");
   }
 
