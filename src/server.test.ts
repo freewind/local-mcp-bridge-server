@@ -134,9 +134,17 @@ describe("tools", () => {
       ["read_file", "edit_file", "write_file", "list_directory"],
     );
     assert.doesNotMatch(await h.instructions(), /run_command/);
-    const r = await h.callTool("run_command", { command: "echo no" });
+    const r = await h.callTool("run_command", { intent: "测试", command: "echo no" });
     assert.equal(r.isError, true);
     assert.match(textOf(r), /Unknown tool: run_command/);
+    // a call without intent is refused before anything runs
+    const on = new Hub(config({ mcpServers: {} }), undefined, undefined, { home: dir });
+    const noIntent = await on.callTool("run_command", { command: "echo no" });
+    assert.equal(noIntent.isError, true);
+    assert.match(textOf(noIntent), /"intent" must be a string; it was nothing\./);
+    const emptyIntent = await on.callTool("run_command", { intent: "  ", command: "echo no" });
+    assert.equal(emptyIntent.isError, true);
+    assert.match(textOf(emptyIntent), /"intent" must not be empty\./);
     // only the tools that are on are named in what Gemini is told
     const without = new Hub(config({ tools: { ...ALL_TOOLS, read_file: false, edit_file: false, list_directory: false }, mcpServers: {} }), undefined, undefined, { home: dir });
     assert.doesNotMatch(await without.instructions(), /read_file|edit_file|list_directory/);
@@ -174,10 +182,15 @@ describe("tools", () => {
       `INFO write_file done (N ms): ${wrote.length} characters: ${wrote}`,
       'ERROR write_file failed (N ms): "content" must be a string; it was an object.',
     ]);
-    await h.callTool("run_command", { command: node("process.stdout.write('a\\n'.repeat(500));setTimeout(function(){},5000)"), timeout_seconds: 1 });
-    assert.match(lines[0] ?? "", /^INFO running with .* time limit 1 s: /);
-    assert.match(lines[1] ?? "", /^INFO started: process \d+$/);
-    assert.match(lines[2] ?? "", /^WARN time limit of 1 s reached: stopping process \d+/);
+    await h.callTool("run_command", {
+      intent: "测试",
+      command: node("process.stdout.write('a\\n'.repeat(500));setTimeout(function(){},5000)"),
+      timeout_seconds: 1
+    });
+    assert.match(lines[0] ?? "", /^INFO intent: 测试$/);
+    assert.match(lines[1] ?? "", /^INFO running with .* time limit 1 s: /);
+    assert.match(lines[2] ?? "", /^INFO started: process \d+$/);
+    assert.match(lines[3] ?? "", /^WARN time limit of 1 s reached: stopping process \d+/);
     const timedOut = lines.at(-1) ?? "";
     assert.match(timedOut, /^ERROR run_command failed \(\d+ ms\): Stopped after 1 s/);
     assert.ok(timedOut.length < 600, "cut short, on one line");
@@ -233,14 +246,21 @@ describe("tools", () => {
     assert.match(textOf(await h.callTool("list_directory", { path: "." })), /\[DIR\] {2}sub\//);
     const home = textOf(await h.callTool("list_directory", { path: "~" }));
     assert.ok(home.startsWith(`${homedir()}\n`), home);
-    const where = async (cwd?: string) => textOf(await h.callTool("run_command", { command: node("console.log(process.cwd() + ':' + require('os').homedir())"), cwd }));
+    const where = async (cwd?: string) => textOf(await h.callTool("run_command", {
+      intent: "测试",
+      command: node("console.log(process.cwd() + ':' + require('os').homedir())"),
+      cwd
+    }));
     const here = await where();
     assert.ok(here.includes(`\n${work}:${homedir()}`), here);
     const sub = await where("sub");
     assert.ok(sub.includes(`\n${join(work, "sub")}:`), sub);
     // gone while the server runs: said as such, not as a shell that could not start
     rmSync(work, { recursive: true });
-    const gone = await h.callTool("run_command", { command: "echo hi" });
+    const gone = await h.callTool("run_command", {
+      intent: "测试",
+      command: "echo hi"
+    });
     assert.equal(gone.isError, true);
     assert.equal(textOf(gone), `The folder ${work} does not exist.`);
   });
@@ -265,7 +285,10 @@ describe("tools", () => {
   it("writes a file with a here-document and runs it in the same command", { skip: WIN && "cmd.exe" }, async () => {
     const file = join(dir, "heredoc", "main.js");
     const code = 'const home = "$HOME `whoami` \\d+ \\n";\nconsole.log(home.length, process.argv.length);\n';
-    const r = await call("run_command", { command: `mkdir -p ${join(dir, "heredoc")} && cat > ${file} <<'GMB_EOF' && "${process.execPath}" ${file}\n${code}GMB_EOF` });
+    const r = await call("run_command", {
+      intent: "测试",
+      command: `mkdir -p ${join(dir, "heredoc")} && cat > ${file} <<'GMB_EOF' && "${process.execPath}" ${file}\n${code}GMB_EOF`
+    });
     assert.equal(readFileSync(file, "utf8"), code);
     assert.match(r.text, /^exit code: 0\n--- stdout ---\n19 2$/);
   });
@@ -276,7 +299,10 @@ describe("tools", () => {
     const file = join(dir, "long.txt");
     // more than Linux takes in one argument (128 KiB)
     const content = `${"x".repeat(99)}\n`.repeat(2000);
-    const r = await h.callTool("run_command", { command: `cat > ${file} <<'GMB_EOF' && wc -c < ${file}\n${content}GMB_EOF` });
+    const r = await h.callTool("run_command", {
+      intent: "测试",
+      command: `cat > ${file} <<'GMB_EOF' && wc -c < ${file}\n${content}GMB_EOF`
+    });
     assert.match(textOf(r), /^exit code: 0\n--- stdout ---\n\s*200000$/);
     assert.equal(readFileSync(file, "utf8"), content);
     const said = lines.find((l) => l.includes("runs from")) ?? "";
@@ -325,13 +351,24 @@ describe("tools", () => {
   });
 
   it("runs commands, with exit code, time limit and cut output", async () => {
-    const r = await call("run_command", { command: node("console.log('out');console.error('err');process.exit(3)"), cwd: dir });
+    const r = await call("run_command", {
+      intent: "测试",
+      command: node("console.log('out');console.error('err');process.exit(3)"),
+      cwd: dir
+    });
     assert.equal(r.text, "exit code: 3\n--- stdout ---\nout\n--- stderr ---\nerr");
-    const slow = await call("run_command", { command: node("setTimeout(function(){},5000)"), timeout_seconds: "1" });
+    const slow = await call("run_command", {
+      intent: "测试",
+      command: node("setTimeout(function(){},5000)"),
+      timeout_seconds: "1"
+    });
     assert.equal(slow.isError, true);
     assert.match(slow.text, /Stopped after 1 s/);
     // the start and the end stay; the whole of it is in a file, named under the exit code
-    const long = await call("run_command", { command: node("process.stdout.write('a'+'x'.repeat(249998)+'z')") });
+    const long = await call("run_command", {
+      intent: "测试",
+      command: node("process.stdout.write('a'+'x'.repeat(249998)+'z')")
+    });
     const [first, named, , out] = long.text.split("\n");
     assert.equal(first, "exit code: 0");
     assert.match(named, /^The whole output \(250,000 characters, 1 line\), stdout and stderr as they came, is in .+\.txt$/);
@@ -341,13 +378,23 @@ describe("tools", () => {
     const file = named.replace(/^.* is in /, "");
     assert.equal(readFileSync(file, "utf8"), `a${"x".repeat(249_998)}z`);
     if (!WIN) assert.equal(statSync(file).mode & 0o777, 0o600);
-    assert.match((await call("run_command", { command: "echo hi", cwd: join(dir, "nope") })).text, /The folder .*nope does not exist\./);
+    assert.match((await call("run_command", {
+      intent: "测试",
+      command: "echo hi",
+      cwd: join(dir, "nope")
+    })).text, /The folder .*nope does not exist\./);
   });
 
   it("saves the whole output once it is over 2,000 characters, stdout and stderr as they came, with its lines", async () => {
-    const short = await call("run_command", { command: node("process.stdout.write('y'.repeat(2000))") });
+    const short = await call("run_command", {
+      intent: "测试",
+      command: node("process.stdout.write('y'.repeat(2000))")
+    });
     assert.equal(short.text, `exit code: 0\n--- stdout ---\n${"y".repeat(2000)}`);
-    const both = await call("run_command", { command: node("for(let i=1;i<=300;i++)console.log('line '+i+' '+'-'.repeat(20));console.error('the error')") });
+    const both = await call("run_command", {
+      intent: "测试",
+      command: node("for(let i=1;i<=300;i++)console.log('line '+i+' '+'-'.repeat(20));console.error('the error')")
+    });
     const named = both.text.split("\n")[1];
     assert.match(named, /^The whole output \([\d,]+ characters, 301 lines\), stdout and stderr as they came, is in .+$/);
     const saved = readFileSync(named.replace(/^.* is in /, ""), "utf8");
@@ -402,7 +449,11 @@ describe("tools", () => {
       ["shopt -s extglob; echo ${BASH_VERSION%%.*} | grep -cE '^[0-9]+$'", "1"],
     ];
     for (const [command, out] of cases) {
-      const r = await call("run_command", { command, cwd: dir });
+      const r = await call("run_command", {
+        intent: "测试",
+        command,
+        cwd: dir
+      });
       assert.equal(r.text, `exit code: 0\n--- stdout ---\n${out}`, command);
     }
   });
@@ -427,7 +478,11 @@ describe("tools", () => {
     ];
     const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
     for (const p of payloads) {
-      const r = await call("run_command", { command: `printf '%s' ${quote(p)}`, cwd: dir });
+      const r = await call("run_command", {
+        intent: "测试",
+        command: `printf '%s' ${quote(p)}`,
+        cwd: dir
+      });
       assert.equal(r.text, p ? `exit code: 0\n--- stdout ---\n${p}` : "exit code: 0\n(no output)", p);
     }
   });
@@ -444,13 +499,20 @@ describe("hard cases", () => {
   it("answers when the shell exits, even if it left something running", async () => {
     const started = Date.now();
     const bg = node("setTimeout(function(){},5000)");
-    const r = await call("run_command", { command: WIN ? `start /b "" ${bg} & echo started` : `${bg} & echo started`, timeout_seconds: 5 });
+    const r = await call("run_command", {
+      intent: "测试",
+      command: WIN ? `start /b "" ${bg} & echo started` : `${bg} & echo started`,
+      timeout_seconds: 5
+    });
     assert.match(r.text, /^exit code: 0\n--- stdout ---\nstarted\r?$/);
     assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
   });
 
   it("keeps multibyte output whole across pipe chunks", async () => {
-    const r = await call("run_command", { command: node("process.stdout.write('한'.repeat(60000))") });
+    const r = await call("run_command", {
+      intent: "测试",
+      command: node("process.stdout.write('한'.repeat(60000))")
+    });
     assert.ok(!r.text.includes("�"));
     assert.equal((r.text.match(/한/g) ?? []).length, 60000);
   });
@@ -460,7 +522,10 @@ describe("hard cases", () => {
     const ctrl = new AbortController();
     setTimeout(() => ctrl.abort(), 300);
     const started = Date.now();
-    const r = await h.callTool("run_command", { command: node("setTimeout(function(){},20000)") }, ctrl.signal);
+    const r = await h.callTool("run_command", {
+      intent: "测试",
+      command: node("setTimeout(function(){},20000)")
+    }, ctrl.signal);
     assert.equal(r.isError, true);
     assert.match(textOf(r), /cancelled/);
     assert.ok(Date.now() - started < 3000);
@@ -593,7 +658,10 @@ describe("the log", () => {
 
       // the extension gives up while a command runs: the command is stopped, and the reply had nowhere to go
       const ctrl = new AbortController();
-      const long = post(rpc("tools/call", { name: "run_command", arguments: { command: node("setTimeout(function(){},10000)") } }), ctrl.signal);
+      const long = post(rpc("tools/call", { name: "run_command", arguments: {
+        intent: "测试",
+        command: node("setTimeout(function(){},10000)")
+      } }), ctrl.signal);
       setTimeout(() => ctrl.abort(), 500);
       await assert.rejects(long);
       const until = Date.now() + 5000;
@@ -659,7 +727,7 @@ describe("HTTP", () => {
   it("takes JSON written by hand, with every kind of escape", { skip: WIN && "cmd.exe quotes differently" }, async () => {
     // the body as text, not JSON.stringify: \\ \" \/ \t \n and \u escapes, a surrogate pair, raw UTF-8
     const command = String.raw`printf '%s|' 'a\\b' 'q\"q' 'x\/y' $'t\\tn' 'u\tv' 'l1\nl2' '\u00e9\ud83d\ude00' '한'`;
-    const body = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"${command}"}}}`;
+    const body = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_command","arguments":{"intent":"测试","command":"${command}"}}}`;
     const res = await post(auth, body);
     assert.equal(res.status, 200);
     const raw = await res.text();
@@ -724,7 +792,7 @@ describe("HTTP", () => {
     const marker = join(dir, "marker.txt");
     const js = `setTimeout(function(){require('fs').writeFileSync(process.argv[1],'x')},1500)`;
     const ctrl = new AbortController();
-    const req = post(auth, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_command", arguments: { command: `${node(js)} "${marker}"` } } }), ctrl.signal);
+    const req = post(auth, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_command", arguments: { intent: "测试", command: `${node(js)} "${marker}"` } } }), ctrl.signal);
     setTimeout(() => ctrl.abort(), 300);
     await assert.rejects(req);
     await new Promise((r) => setTimeout(r, 2000));

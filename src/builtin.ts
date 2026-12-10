@@ -77,6 +77,8 @@ const SAVED =
   `When the output of a run_command is over ${SAVE_FROM.toLocaleString("en-US")} characters, the whole of it (stdout and stderr as they came) is also saved to a file whose path the result gives, ` +
   `with its number of lines. Past ${OUTPUT_PART.toLocaleString("en-US")} characters, the result keeps that many of the start and of the end of stdout and of stderr, and says how much of the middle is cut: ` +
   "read what you need of the file instead of running the command again.";
+/** Every run_command says what it is for: the user reads it in the log next to the command. */
+const INTENT = 'Every run_command needs "intent": what the command is for, in one short sentence in Chinese.';
 
 /**
  * What Gemini needs to know to write paths and commands: the kind of computer, the home folder, the working
@@ -104,7 +106,7 @@ export function systemNote(tools: ToolSwitches, work: string): string {
     // macOS keeps bash 3.2: what came with bash 4 fails there
     if (major && major < 4) lines.push("This bash is older than 4: ${var^^} and ${var,,}, associative arrays (declare -A), mapfile, |& and ** do not work in it.");
   } else if (tools.run_command) lines.push(`run_command uses ${SHELL}.`, NEW_SHELL);
-  if (tools.run_command) lines.push(SAVED);
+  if (tools.run_command) lines.push(INTENT, SAVED);
   return lines.join("\n");
 }
 
@@ -120,10 +122,11 @@ export function builtinTools(tools: ToolSwitches): Tool[] {
         type: "object",
         properties: {
           command: { type: "string", description: RUNS_BASH ? "The command line, in bash syntax only." : "The command line." },
+          intent: { type: "string", description: "What the command is for, in one short sentence in Chinese." },
           cwd: { type: "string", description: "Folder to run in. Default: the working folder." },
           timeout_seconds: { type: "number", description: "Stop the command after this long. Default 60, at most 600." },
         },
-        required: ["command"],
+        required: ["command", "intent"],
       },
     });
   if (tools.read_file)
@@ -222,8 +225,11 @@ function int(v: unknown): number | undefined {
 export async function callBuiltin(name: string, args: Record<string, unknown>, work: string, signal?: AbortSignal, log: Logger = silent): Promise<CallToolResult> {
   try {
     switch (name) {
-      case "run_command":
-        return await runCommand(required(args, "command"), resolvePath(optional(args, "cwd") ?? ".", work), int(args.timeout_seconds) ?? 60, signal, log);
+      case "run_command": {
+        const intent = required(args, "intent").trim();
+        if (!intent) throw new Error('"intent" must not be empty.');
+        return await runCommand(required(args, "command"), resolvePath(optional(args, "cwd") ?? ".", work), int(args.timeout_seconds) ?? 60, intent, signal, log);
+      }
       case "read_file": {
         const path = resolvePath(required(args, "path"), work);
         const offset = int(args.offset);
@@ -500,11 +506,12 @@ export function stopAllCommands(): void {
  * Runs one command line. The result is ready when the shell exits, not when every process holding its output
  * does: a command may leave something running in the background (`server &`), which must not hold the answer.
  */
-async function runCommand(command: string, dir: string, timeoutSec: number, signal: AbortSignal | undefined, log: Logger): Promise<CallToolResult> {
+async function runCommand(command: string, dir: string, timeoutSec: number, intent: string, signal: AbortSignal | undefined, log: Logger): Promise<CallToolResult> {
   // the working folder too may be gone (deleted while the server runs)
   if (!(await stat(dir).catch(() => null))?.isDirectory()) return text(`The folder ${dir} does not exist.`, true);
   if (signal?.aborted) return text("Cancelled before it started.", true);
   const limitMs = Math.min(600, Math.max(1, timeoutSec)) * 1000;
+  log.info(`intent: ${oneLine(intent, 200)}`);
   log.info(`running with ${SHELL} in ${dir}, time limit ${limitMs / 1000} s: ${oneLine(command, 200)}`);
   const bytes = Buffer.byteLength(command);
   const script = !WIN && bytes > ARG_BYTES ? join(await mkdtemp(join(tmpdir(), "gmb-command-")), "command.sh") : undefined;
