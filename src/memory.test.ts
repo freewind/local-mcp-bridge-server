@@ -100,7 +100,7 @@ describe("what the AI is told about its own folder", () => {
     write("home0/.gemini/GEMINI.md", "Answer in Korean.\n");
     write("home0/.agents/skills/demo/SKILL.md", "---\nname: demo\ndescription: Demo skill.\n---\nBody\n");
     assert.equal(await instructionNote(work, false, home), FOLDER);
-    assert.match(await instructionNote(work, true, home), /Available skills \(1 in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md with read_file when a task matches one\):\n- demo: Demo skill\.$/);
+    assert.match(await instructionNote(work, true, home), /Available skills \(1 in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md when a task matches one\):\n- demo: Demo skill\.$/);
     assert.deepEqual(await instructionFilesThere(work, home), [join(home, ".gemini", "GEMINI.md")]);
   });
 

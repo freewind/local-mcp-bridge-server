@@ -64,7 +64,7 @@ describe("skills directory index", () => {
       WIN ? ["alpha", "zeta"] : ["alpha", "linked", "zeta"],
     );
     const formatted = formatSkillsIndex("~/.agents/skills", skills, home, dir);
-    assert.match(formatted, /^Available skills \(\d+ in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md with read_file when a task matches one\):/);
+    assert.match(formatted, /^Available skills \(\d+ in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md when a task matches one\):/);
     assert.ok(formatted.includes("- alpha: First skill"));
     if (!WIN) assert.ok(formatted.includes("- linked: Linked skill"));
     assert.ok(formatted.includes("- zeta: Last skill"));
@@ -74,6 +74,6 @@ describe("skills directory index", () => {
     assert.deepEqual(await loadSkillsIndex(join(dir, "missing"), dir, dir), []);
     const many = Array.from({ length: 10 }, (_, i) => ({ folder: `skill-${i}`, name: `skill-${i}`, description: "x".repeat(40) }));
     const cut = formatSkillsIndex("~/.agents/skills", many, dir, dir, 280);
-    assert.match(cut, /\.\.\. \(\d+ more skills in ~\/\.agents\/skills; use list_directory to see all\)$/);
+    assert.match(cut, /\.\.\. \(\d+ more skills in ~\/\.agents\/skills\)$/);
   });
 });

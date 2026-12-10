@@ -24,11 +24,9 @@ Options:
   --config <file>  Config file (default: ${defaultConfigPath()})
   --skills-dir <dir>
                    Global skills folder (default: from the config, ${DEFAULT_SKILLS_DIR})
-  --no-shell       Without the run_command tool
-  --no-files       Without read_file, edit_file, list_directory (and write_file, there without bash or the shell)
   --no-instruction-files
                    Without Gemini's instruction files or skills index in what the AI is told: GEMINI.md of
-                   ~/.gemini and of the working folder, and skills in ${DEFAULT_SKILLS_DIR} (not sent with --no-files either)
+                   ~/.gemini and of the working folder, and skills in ${DEFAULT_SKILLS_DIR}
   --new-token      Make a new token (the extension then needs the new one)
   -h, --help       This text
   -v, --version    The version
@@ -54,8 +52,6 @@ async function main(): Promise<void> {
       port: { type: "string" },
       config: { type: "string" },
       "skills-dir": { type: "string" },
-      "no-shell": { type: "boolean" },
-      "no-files": { type: "boolean" },
       "no-instruction-files": { type: "boolean" },
       "new-token": { type: "boolean" },
       help: { type: "boolean", short: "h" },
@@ -79,7 +75,6 @@ async function main(): Promise<void> {
   const listenPort = port(values.port, config.port);
   if (values["skills-dir"] !== undefined && !values["skills-dir"].trim()) throw new Error("--skills-dir must not be empty");
   const skillsDir = values["skills-dir"]?.trim() || config.skillsDir || DEFAULT_SKILLS_DIR;
-  const tools = { shell: config.tools.shell && !values["no-shell"], files: config.tools.files && !values["no-files"] };
   const log = consoleLogger();
   // a console closed under the server: the server goes on without its log
   process.stdout.on("error", () => undefined);
@@ -88,7 +83,7 @@ async function main(): Promise<void> {
   process.on("uncaughtExceptionMonitor", (e) => log.error(`the server stops on an error of its own: ${e.stack ?? e.message}`));
   // the folder npx was started in: commands start there, and relative paths ($HOME stays the home folder)
   const work = process.cwd();
-  const hub = new Hub({ ...config, tools, skillsDir }, log, work, { instructionFiles: !values["no-instruction-files"] });
+  const hub = new Hub({ ...config, skillsDir }, log, work, { instructionFiles: !values["no-instruction-files"] });
   // the port first: a second instance learns at once that it is taken
   const perfLog = perfLogPath(path);
   const http = await listen(hub, { port: listenPort, token: config.token, log, perfLog }).catch(async (e: NodeJS.ErrnoException) => {

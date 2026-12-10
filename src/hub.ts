@@ -165,8 +165,8 @@ export class Hub {
     this.work = work;
     this.home = opts.home;
     this.skillsDir = config.skillsDir?.trim() || DEFAULT_SKILLS_DIR;
-    this.tellsFolder = config.tools.files || config.tools.shell;
-    this.sendsFiles = opts.instructionFiles !== false && config.tools.files;
+    this.tellsFolder = Object.values(config.tools).some(Boolean);
+    this.sendsFiles = opts.instructionFiles !== false;
     this.builtin = builtinTools(config.tools);
     this.builtinNames = new Set(this.builtin.map((t) => t.name));
     this.note = systemNote(config.tools, work);

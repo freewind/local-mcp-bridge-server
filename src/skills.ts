@@ -1,6 +1,6 @@
 // Global skills index for MCP instructions: scans <skillsDir>/*/SKILL.md, reads YAML frontmatter
 // metadata (name, description), and formats a compact list so the AI knows which skills exist and where
-// to read each one with read_file.
+// to read each one.
 
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -135,7 +135,7 @@ export async function loadSkillsIndex(skillsDir = DEFAULT_SKILLS_DIR, home = hom
 export function formatSkillsIndex(skillsDir: string, skills: SkillMeta[], home = homedir(), work = process.cwd(), maxChars = SKILLS_CHARS): string {
   if (!skills.length) return "";
   const dir = displayPath(resolveSkillsDir(skillsDir, home, work), home);
-  const header = `Available skills (${skills.length} in ${dir}; read ${dir}/<name>/SKILL.md with read_file when a task matches one):`;
+  const header = `Available skills (${skills.length} in ${dir}; read ${dir}/<name>/SKILL.md when a task matches one):`;
   const lines = [header];
   let used = header.length;
 
@@ -143,7 +143,7 @@ export function formatSkillsIndex(skillsDir: string, skills: SkillMeta[], home =
     const s = skills[i];
     const label = s.name && s.name !== s.folder ? `${s.folder} (${s.name})` : s.folder;
     const line = s.description ? `- ${label}: ${s.description}` : `- ${label}`;
-    const note = `... (${skills.length - i} more skills in ${dir}; use list_directory to see all)`;
+    const note = `... (${skills.length - i} more skills in ${dir})`;
     if (used + 1 + line.length + 1 + note.length > maxChars && i > 0) {
       lines.push(note);
       break;

@@ -11,13 +11,19 @@ export type UpstreamConfig = (
   | { url: string; headers?: Record<string, string> }
 ) & { disabled?: boolean };
 
+/** The built-in tools, by the name each has in the tool list. Which of them are on is the config's `tools`. */
+export const BUILTIN_TOOLS = ["run_command", "read_file", "edit_file", "list_directory", "write_file"] as const;
+export type BuiltinName = (typeof BUILTIN_TOOLS)[number];
+/** Every built-in tool by name: `on` is false only where the config says so. */
+export type ToolSwitches = Record<BuiltinName, boolean>;
+
 export const DEFAULT_PORT = 7341;
 export const DEFAULT_SKILLS_DIR = "~/.agents/skills";
 
 export interface Config {
   port: number;
   token: string;
-  tools: { shell: boolean; files: boolean };
+  tools: ToolSwitches;
   /** Folder of global skills (each at `<skillsDir>/<name>/SKILL.md`). */
   skillsDir?: string;
   /** Same shape as the "mcpServers" of other MCP clients, so that an existing list can be copied in. */
@@ -44,10 +50,10 @@ function check(raw: Record<string, unknown>, path: string): void {
   if (raw.port !== undefined && !validPort(raw.port)) bad(`"port" must be a number from 1 to 65535, not ${JSON.stringify(raw.port)}`);
   if (raw.token !== undefined && typeof raw.token !== "string") bad('"token" must be a string');
   if (raw.tools !== undefined) {
-    if (!isRecord(raw.tools)) bad('"tools" must be an object like {"shell": true, "files": true}');
-    for (const k of ["shell", "files"]) {
-      const v = (raw.tools as Record<string, unknown>)[k];
-      if (v !== undefined && typeof v !== "boolean") bad(`"tools.${k}" must be true or false`);
+    if (!isRecord(raw.tools)) bad(`"tools" must be an object like {${BUILTIN_TOOLS.map((n) => `"${n}": true`).join(", ")}}`);
+    for (const [k, v] of Object.entries(raw.tools as Record<string, unknown>)) {
+      if (!(BUILTIN_TOOLS as readonly string[]).includes(k)) bad(`"tools.${k}" is not a tool of this server (${BUILTIN_TOOLS.join(", ")})`);
+      if (typeof v !== "boolean") bad(`"tools.${k}" must be true or false`);
     }
   }
   if (raw.skillsDir !== undefined && (typeof raw.skillsDir !== "string" || !raw.skillsDir.trim())) {
@@ -81,12 +87,13 @@ export function loadConfig(path: string, opts: { newToken?: boolean } = {}): { c
     }
     check(raw, path);
   }
-  const tools = (raw.tools ?? {}) as Partial<Config["tools"]>;
+  const tools = isRecord(raw.tools) ? (raw.tools as Partial<ToolSwitches>) : {};
   const keepToken = typeof raw.token === "string" && raw.token.length >= 16 && !opts.newToken;
   const config: Config = {
     port: (raw.port as number | undefined) ?? DEFAULT_PORT,
     token: keepToken ? (raw.token as string) : randomBytes(24).toString("base64url"),
-    tools: { shell: tools.shell !== false, files: tools.files !== false },
+    // a tool not named in the file is on
+    tools: Object.fromEntries(BUILTIN_TOOLS.map((n) => [n, tools[n] !== false])) as ToolSwitches,
     skillsDir: typeof raw.skillsDir === "string" ? raw.skillsDir.trim() : DEFAULT_SKILLS_DIR,
     mcpServers: (raw.mcpServers ?? {}) as Config["mcpServers"],
   };

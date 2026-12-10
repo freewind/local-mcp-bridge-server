@@ -9,7 +9,6 @@ import { after, before, describe, it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { RUNS_BASH } from "./builtin.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { listen } from "./http.ts";
 import { Hub, VERSION } from "./hub.ts";
@@ -27,8 +26,11 @@ let http: HttpServer;
 let hub: Hub;
 let url: string;
 
+/** Every built-in tool on: the tests that turn one off name it. */
+const ALL_TOOLS = { run_command: true, read_file: true, edit_file: true, list_directory: true, write_file: true };
+
 function config(extra: Partial<Config> = {}): Config {
-  return { port: 7341, token: TOKEN, tools: { shell: true, files: true }, mcpServers: { up: upstream() }, ...extra };
+  return { port: 7341, token: TOKEN, tools: { ...ALL_TOOLS }, mcpServers: { up: upstream() }, ...extra };
 }
 
 before(async () => {
@@ -109,7 +111,7 @@ describe("tools", () => {
       if (major < 4) assert.match(c.getInstructions() ?? "", /This bash is older than 4: \$\{var\^\^\}/);
       else assert.doesNotMatch(c.getInstructions() ?? "", /older than 4/);
       assert.match(c.getInstructions() ?? "", /Never run Python or the code of any other language as bash commands\./);
-      // a file is written with a here-document, and runs in the same command: there is no write_file
+      // a file can also be written with a here-document, and runs in the same command
       assert.match(
         c.getInstructions() ?? "",
         /run_command also writes new files: a here-document .*\nmkdir -p \/tmp\/job && cat > \/tmp\/job\/main\.py <<'GMB_EOF' && python3 \/tmp\/job\/main\.py\nprint\("hello"\)\nGMB_EOF/,
@@ -121,12 +123,12 @@ describe("tools", () => {
     }
     assert.match(c.getInstructions() ?? "", /Tools named up__\*: Adds numbers\./);
     const names = (await c.listTools()).tools.map((t) => t.name);
-    assert.deepEqual(names, ["run_command", "read_file", "edit_file", ...(RUNS_BASH ? [] : ["write_file"]), "list_directory", "up__add"]);
+    assert.deepEqual(names, ["run_command", "read_file", "edit_file", "write_file", "list_directory", "up__add"]);
     await c.close();
   });
 
   it("leaves out the tools turned off, and does not tell Gemini about them", async () => {
-    const h = new Hub(config({ tools: { shell: false, files: true }, mcpServers: { off: { ...upstream(), disabled: true } } }), undefined, undefined, { home: dir });
+    const h = new Hub(config({ tools: { ...ALL_TOOLS, run_command: false }, mcpServers: { off: { ...upstream(), disabled: true } } }), undefined, undefined, { home: dir });
     assert.deepEqual(
       h.listTools().map((t) => t.name),
       ["read_file", "edit_file", "write_file", "list_directory"],
@@ -135,11 +137,18 @@ describe("tools", () => {
     const r = await h.callTool("run_command", { command: "echo no" });
     assert.equal(r.isError, true);
     assert.match(textOf(r), /Unknown tool: run_command/);
-    assert.doesNotMatch(await new Hub(config({ tools: { shell: false, files: false }, mcpServers: {} })).instructions(), /Relative paths|Your own folder/);
-    // write_file only where run_command cannot write a file: without the shell (above), or without bash (cmd.exe)
-    const names = (tools: { shell: boolean; files: boolean }) => new Hub(config({ tools, mcpServers: {} })).listTools().map((t) => t.name);
-    assert.equal(names({ shell: true, files: true }).includes("write_file"), !RUNS_BASH);
-    assert.deepEqual(names({ shell: true, files: false }), ["run_command"]);
+    // only the tools that are on are named in what Gemini is told
+    const without = new Hub(config({ tools: { ...ALL_TOOLS, read_file: false, edit_file: false, list_directory: false }, mcpServers: {} }), undefined, undefined, { home: dir });
+    assert.doesNotMatch(await without.instructions(), /read_file|edit_file|list_directory/);
+    assert.doesNotMatch(
+      await new Hub(config({ tools: { run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false }, mcpServers: {} })).instructions(),
+      /Relative paths|Your own folder/,
+    );
+    // every tool is on or off by its own name, write_file too
+    const names = (tools: Config["tools"]) => new Hub(config({ tools, mcpServers: {} })).listTools().map((t) => t.name);
+    assert.deepEqual(names({ ...ALL_TOOLS }), ["run_command", "read_file", "edit_file", "write_file", "list_directory"]);
+    assert.deepEqual(names({ ...ALL_TOOLS, write_file: false }), ["run_command", "read_file", "edit_file", "list_directory"]);
+    assert.deepEqual(names({ run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false }), []);
   });
 
   it("logs each step of a call, and why it failed as an error", async () => {
@@ -151,8 +160,7 @@ describe("tools", () => {
     await h.callTool("read_file", { path: join(dir, "hello.txt") });
     const file = join(dir, "logged", "out.txt");
     const wrote = `Wrote 5 bytes to ${file}.`;
-    // write_file is there without the shell
-    const files = new Hub(config({ tools: { shell: false, files: true }, mcpServers: {} }), log);
+    const files = new Hub(config({ mcpServers: {} }), log);
     await files.callTool("write_file", { path: file, content: "hello" });
     await files.callTool("write_file", { path: file, content: { not: "a string" } });
     const got = lines.splice(0).map((l) => l.replace(/\(\d+ ms\)/, "(N ms)"));
@@ -196,19 +204,17 @@ describe("tools", () => {
     // before 0.11.0 the extension tells the folder and reads the files by itself
     for (const version of ["0.10.0", "0.9.0", "0.7.0"]) assert.doesNotMatch(await hello("gemini-mcp-bridge", version), /Your own folder|Answer in French/, version);
     rmSync(join(dir, ".gemini"), { recursive: true });
-    // turned off, or without the file tools: where the folder is, not the files
+    // turned off: where the folder is, not the files
     writeFileSync(join(dir, "GEMINI.md"), "A file in a working folder.\n");
-    for (const h of [new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir, instructionFiles: false }), new Hub(config({ tools: { shell: true, files: false }, mcpServers: {} }), undefined, dir, { home: dir })]) {
-      const note = await h.instructions();
-      assert.match(note, /\nYour own folder on my computer is ~\/\.gemini: .* come first where they differ from yours\.$/);
-      assert.equal(h.sendsInstructionFiles, false);
-    }
+    const off = new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir, instructionFiles: false });
+    assert.match(await off.instructions(), /\nYour own folder on my computer is ~\/\.gemini: .* come first where they differ from yours\.$/);
+    assert.equal(off.sendsInstructionFiles, false);
     assert.match(await new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir }).instructions(), /\n----- GEMINI\.md in the working folder -----\nA file in a working folder\.\n/);
     rmSync(join(dir, "GEMINI.md"));
-    // global skills index is sent from skillsDir on each initialize, and omitted when files/instructionFiles are off
+    // global skills index is sent from skillsDir on each initialize, and omitted when the instruction files are turned off
     mkdirSync(join(dir, ".agents", "skills", "alpha"), { recursive: true });
     writeFileSync(join(dir, ".agents", "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: Alpha helper.\n---\n");
-    assert.match(await hello("gemini-mcp-bridge", "0.12.0"), /Available skills \(1 in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md with read_file when a task matches one\):\n- alpha: Alpha helper\.$/);
+    assert.match(await hello("gemini-mcp-bridge", "0.12.0"), /Available skills \(1 in ~\/\.agents\/skills; read ~\/\.agents\/skills\/<name>\/SKILL\.md when a task matches one\):\n- alpha: Alpha helper\.$/);
     assert.doesNotMatch(await new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir, instructionFiles: false }).instructions(), /Available skills/);
     rmSync(join(dir, ".agents"), { recursive: true });
   });
@@ -250,8 +256,7 @@ describe("tools", () => {
     assert.equal((await call("read_file", { path: join(dir, "twelve.txt"), offset: 8, limit: 3 })).text, "[lines 8-10 of 12]\n 8\tl8\n 9\tl9\n10\tl10");
     writeFileSync(join(dir, "empty.txt"), "");
     assert.match((await call("read_file", { path: join(dir, "empty.txt") })).text, /empty\.txt is empty\.$/);
-    // write_file is there without the shell
-    const files = new Hub(config({ tools: { shell: false, files: true }, mcpServers: {} }));
+    const files = new Hub(config({ mcpServers: {} }));
     await files.callTool("write_file", { path: join(dir, "sub", "new.txt"), content: "hi" });
     await files.callTool("write_file", { path: join(dir, "sub", "new.txt"), content: "!", append: true });
     assert.equal(readFileSync(join(dir, "sub", "new.txt"), "utf8"), "hi!");
@@ -478,7 +483,7 @@ describe("hard cases", () => {
         const started = Date.now();
         assert.deepEqual(
           h.listTools().map((t) => t.name),
-          ["run_command", "read_file", "edit_file", ...(RUNS_BASH ? [] : ["write_file"]), "list_directory"],
+          ["run_command", "read_file", "edit_file", "write_file", "list_directory"],
         );
         assert.ok(Date.now() - started < 1000);
       },
@@ -508,7 +513,7 @@ describe("hard cases", () => {
   });
 
   it("passes calls through to a Streamable HTTP server, with its headers", async () => {
-    const remoteHub = new Hub(config({ tools: { shell: false, files: true }, mcpServers: {} }));
+    const remoteHub = new Hub(config({ mcpServers: {} }));
     const remote = await listen(remoteHub, { port: 0, token: "remote-token-0123456789" });
     const remoteUrl = `http://127.0.0.1:${(remote.address() as AddressInfo).port}/mcp`;
     const h = new Hub(
@@ -777,7 +782,8 @@ describe("config file", () => {
     wrong([], /one JSON object/);
     wrong({ port: "8000" }, /"port" must be a number from 1 to 65535, not "8000"/);
     wrong({ port: 0 }, /"port" must be a number/);
-    wrong({ tools: { shell: "yes" } }, /"tools\.shell" must be true or false/);
+    wrong({ tools: { shell: "yes" } }, /"tools\.shell" is not a tool of this server/);
+    wrong({ tools: { read_file: "yes" } }, /"tools\.read_file" must be true or false/);
     wrong({ skillsDir: "" }, /"skillsDir" must be a non-empty string/);
     wrong({ skillsDir: 123 }, /"skillsDir" must be a non-empty string/);
     wrong({ mcpServers: [] }, /"mcpServers" must be an object/);

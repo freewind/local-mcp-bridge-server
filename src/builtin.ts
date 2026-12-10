@@ -7,6 +7,7 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } fr
 import { arch, homedir, platform, release, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolSwitches } from "./config.ts";
 import { message, oneLine, silent, type Logger } from "./log.ts";
 
 /** Characters of each of stdout and stderr in the result: this many of its start and as many of its end. */
@@ -60,14 +61,6 @@ function bashVersion(): [number, number] {
   }
 }
 
-type Switches = { shell: boolean; files: boolean };
-
-/**
- * write_file only where run_command cannot write a file: without the shell, or without bash (cmd.exe on Windows).
- * With bash, a here-document writes it, and the file runs in the same call: one round instead of two.
- */
-const writes = (tools: Switches) => tools.files && !(tools.shell && RUNS_BASH);
-
 /** Every call is a process of its own: a cd made in one is gone in the next. */
 const NEW_SHELL =
   'Each run_command starts a new shell in the working folder (or in "cwd"): a cd does not carry over to the next call. Pass "cwd", or put the cd in the same command (cd src && npm test).';
@@ -82,19 +75,21 @@ const EDIT =
   "and must appear once in the file; take in more lines around it until it does. Do not write the whole file again to change part of it.";
 const SAVED =
   `When the output of a run_command is over ${SAVE_FROM.toLocaleString("en-US")} characters, the whole of it (stdout and stderr as they came) is also saved to a file whose path the result gives, ` +
-  `with its number of lines. Past ${OUTPUT_PART.toLocaleString("en-US")} characters, the result keeps that many of the start and of the end of stdout and of stderr, and says how much of the middle is cut: read what you need of the file with read_file (offset, limit) or grep, instead of running the command again.`;
+  `with its number of lines. Past ${OUTPUT_PART.toLocaleString("en-US")} characters, the result keeps that many of the start and of the end of stdout and of stderr, and says how much of the middle is cut: ` +
+  "read what you need of the file instead of running the command again.";
 
 /**
  * What Gemini needs to know to write paths and commands: the kind of computer, the home folder, the working
- * folder (where the server was started), the shell.
+ * folder (where the server was started), the shell. Only the tools that are on are named.
  */
-export function systemNote(tools: Switches, work: string): string {
+export function systemNote(tools: ToolSwitches, work: string): string {
   const os = { darwin: "macOS", win32: "Windows", linux: "Linux" }[platform() as string] ?? platform();
   const lines = [`Computer: ${os} ${release()} (${arch()}).`, `Home folder: ${homedir()}.`];
-  if (tools.files || tools.shell)
+  if (Object.values(tools).some(Boolean))
     lines.push(`Working folder: ${work}. Relative paths in the tools start there; ~ is the home folder. ${WORKSPACE}`);
-  if (tools.files) lines.push(LINE_NUMBERS, EDIT);
-  if (tools.shell && RUNS_BASH) {
+  if (tools.read_file) lines.push(LINE_NUMBERS);
+  if (tools.edit_file) lines.push(EDIT);
+  if (tools.run_command && RUNS_BASH) {
     const [major, minor] = bashVersion();
     lines.push(
       `run_command runs its "command" with ${SHELL} -c${major ? ` (bash ${major}.${minor})` : ""}, so "command" must be bash syntax only: a command line as typed in a bash terminal. ` +
@@ -108,14 +103,14 @@ export function systemNote(tools: Switches, work: string): string {
     );
     // macOS keeps bash 3.2: what came with bash 4 fails there
     if (major && major < 4) lines.push("This bash is older than 4: ${var^^} and ${var,,}, associative arrays (declare -A), mapfile, |& and ** do not work in it.");
-  } else if (tools.shell) lines.push(`run_command uses ${SHELL}.`, NEW_SHELL);
-  if (tools.shell) lines.push(SAVED);
+  } else if (tools.run_command) lines.push(`run_command uses ${SHELL}.`, NEW_SHELL);
+  if (tools.run_command) lines.push(SAVED);
   return lines.join("\n");
 }
 
-export function builtinTools(tools: Switches): Tool[] {
+export function builtinTools(tools: ToolSwitches): Tool[] {
   const list: Tool[] = [];
-  if (tools.shell)
+  if (tools.run_command)
     list.push({
       name: "run_command",
       description: RUNS_BASH
@@ -131,7 +126,7 @@ export function builtinTools(tools: Switches): Tool[] {
         required: ["command"],
       },
     });
-  if (tools.files)
+  if (tools.read_file)
     list.push({
       name: "read_file",
       description: "Read a text file. Each line comes as its number, a tab, then the line.",
@@ -146,7 +141,7 @@ export function builtinTools(tools: Switches): Tool[] {
       },
       annotations: { readOnlyHint: true },
     });
-  if (tools.files)
+  if (tools.edit_file)
     list.push({
       name: "edit_file",
       description:
@@ -162,7 +157,7 @@ export function builtinTools(tools: Switches): Tool[] {
         required: ["path", "old_string", "new_string"],
       },
     });
-  if (writes(tools))
+  if (tools.write_file)
     list.push({
       name: "write_file",
       description: "Write a text file, replacing it, or add to its end. Missing folders are created.",
@@ -176,7 +171,7 @@ export function builtinTools(tools: Switches): Tool[] {
         required: ["path", "content"],
       },
     });
-  if (tools.files)
+  if (tools.list_directory)
     list.push({
       name: "list_directory",
       description: "List the files and folders in a folder.",
