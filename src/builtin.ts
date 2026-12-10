@@ -121,12 +121,12 @@ export function builtinTools(tools: ToolSwitches): Tool[] {
       inputSchema: {
         type: "object",
         properties: {
-          command: { type: "string", description: RUNS_BASH ? "The command line, in bash syntax only." : "The command line." },
           intent: { type: "string", description: "What the command is for, in one short sentence in Chinese." },
+          command: { type: "string", description: RUNS_BASH ? "The command line, in bash syntax only." : "The command line." },
           cwd: { type: "string", description: "Folder to run in. Default: the working folder." },
           timeout_seconds: { type: "number", description: "Stop the command after this long. Default 60, at most 600." },
         },
-        required: ["command", "intent"],
+        required: ["intent", "command"],
       },
     });
   if (tools.read_file)
