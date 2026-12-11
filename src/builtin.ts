@@ -107,6 +107,11 @@ export function systemNote(tools: ToolSwitches, work: string): string {
     if (major && major < 4) lines.push("This bash is older than 4: ${var^^} and ${var,,}, associative arrays (declare -A), mapfile, |& and ** do not work in it.");
   } else if (tools.run_command) lines.push(`run_command uses ${SHELL}.`, NEW_SHELL);
   if (tools.run_command) lines.push(INTENT, SAVED);
+  if (tools.DisplayMessage)
+    lines.push(
+      'When the user specifies or changes a project path, call DisplayMessage with Type "ProjectPath" and the path as Message so the client can display it. ' +
+        'Before executing a user-specified task, call DisplayMessage with Type "CurrentTask" and a concise Chinese description of the task as Message.',
+    );
   return lines.join("\n");
 }
 
@@ -179,6 +184,28 @@ export function builtinTools(tools: ToolSwitches): Tool[] {
       name: "list_directory",
       description: "List the files and folders in a folder.",
       inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      annotations: { readOnlyHint: true },
+    });
+  if (tools.DisplayMessage)
+    list.push({
+      name: "DisplayMessage",
+      description:
+        'Send a status message to display in the client UI. Call this whenever the user specifies or changes the project path (with Type="ProjectPath" and Message set to the path), and before executing a user-specified task (with Type="CurrentTask" and Message set to a concise Chinese description of the current task).',
+      inputSchema: {
+        type: "object",
+        properties: {
+          Type: {
+            type: "string",
+            enum: ["ProjectPath", "CurrentTask"],
+            description: 'Message type: "ProjectPath" when the user specifies or changes the project path, or "CurrentTask" before executing a user-specified task.',
+          },
+          Message: {
+            type: "string",
+            description: 'The message to display: the project path for "ProjectPath", or a concise Chinese description of the task for "CurrentTask".',
+          },
+        },
+        required: ["Type", "Message"],
+      },
       annotations: { readOnlyHint: true },
     });
   return list;
@@ -256,6 +283,14 @@ export async function callBuiltin(name: string, args: Record<string, unknown>, w
         const path = resolvePath(required(args, "path"), work);
         log.info(`listing ${path}`);
         return await listDirectory(path);
+      }
+      case "DisplayMessage": {
+        const type = required(args, "Type").trim();
+        if (type !== "ProjectPath" && type !== "CurrentTask") throw new Error('"Type" must be "ProjectPath" or "CurrentTask".');
+        const msg = required(args, "Message").trim();
+        if (!msg) throw new Error('"Message" must not be empty.');
+        log.info(`display ${type}: ${oneLine(msg, 200)}`);
+        return text(`Displayed ${type}: ${msg}`);
       }
       default:
         return text(`Unknown tool: ${name}`, true);

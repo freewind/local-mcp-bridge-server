@@ -31,7 +31,7 @@ const REPLY_KEEP = 64 * 1024;
 
 export interface ListenOptions {
   port: number;
-  token: string;
+  token: string | (() => string);
   /** Where each request, the steps of its work and its reply are said. */
   log?: Logger;
   /** Where /perf appends the lines it gets; without it, /perf is not there. */
@@ -238,7 +238,9 @@ async function perfRequest(req: IncomingMessage, res: ServerResponse, file: stri
   reply(res, 200, file);
 }
 
-export function listen(hub: Hub, opts: ListenOptions): Promise<HttpServer> {
+export function listen(hub: Hub | (() => Hub), opts: ListenOptions): Promise<HttpServer> {
+  const getHub = typeof hub === "function" ? hub : () => hub;
+  const getToken = typeof opts.token === "function" ? opts.token : () => opts.token as string;
   const root = opts.log ?? silent;
   const perfTold = { told: false };
   let count = 0;
@@ -255,7 +257,7 @@ export function listen(hub: Hub, opts: ListenOptions): Promise<HttpServer> {
         log.warn(`${req.method} ${path} from ${from(req)}: not found`);
         return reply(res, 404, "Not found");
       }
-      const refused = checkRequest(req, opts.token);
+      const refused = checkRequest(req, getToken());
       if (refused) {
         log.warn(`refused ${req.method} ${path} from ${from(req)} (origin ${req.headers.origin ?? "none"}): ${refused.message}`);
         return reply(res, refused.status, refused.message);
@@ -266,7 +268,7 @@ export function listen(hub: Hub, opts: ListenOptions): Promise<HttpServer> {
         return reply(res, 405, perfFile ? "Only POST" : "Only POST: this server keeps no sessions");
       }
       if (perfFile) return await perfRequest(req, res, perfFile, log, perfTold);
-      await mcpRequest(hub, req, res, log, ms);
+      await mcpRequest(getHub(), req, res, log, ms);
     })().catch((e: unknown) => {
       log.error(`internal error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       if (!res.headersSent) reply(res, 500, "Internal error");

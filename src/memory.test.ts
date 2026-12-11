@@ -143,4 +143,24 @@ describe("what the AI is told about its own folder", () => {
     assert.equal(once.split("Mine.").length - 1, 1, once);
     assert.ok(!once.includes("in the working folder -----"), once);
   });
+
+  it("supports configured instructionFilePaths, empty list, and customInstructions", async () => {
+    const home = join(dir, "home3");
+    const work = join(dir, "work3");
+    write("home3/standing.md", "Standing rule.\n");
+    write("work3/AGENTS.md", "Project rule.\n");
+    const offWithCustom = await instructionNote(work, false, home, undefined, ["AGENTS.md"], "Be concise.");
+    assert.match(offWithCustom, /----- custom instructions -----\nBe concise\.\n----- end of custom instructions -----$/);
+    assert.doesNotMatch(offWithCustom, /Project rule\./);
+    const customNote = await instructionNote(work, true, home, undefined, ["~/standing.md", "AGENTS.md", join(work, "AGENTS.md")], "Be concise.");
+    assert.match(customNote, /----- custom instructions -----\nBe concise\./);
+    assert.match(customNote, /Instructions from ~\/standing\.md as it is now\. Follow them:\n----- ~\/standing\.md -----\nStanding rule\./);
+    assert.equal(customNote.split("Project rule.").length - 1, 1);
+    assert.deepEqual(await instructionFilesThere(work, home, ["~/standing.md", "AGENTS.md", "missing.md"]), [
+      join(home, "standing.md"),
+      join(work, "AGENTS.md"),
+    ]);
+    const emptyNote = await instructionNote(work, true, home, undefined, []);
+    assert.doesNotMatch(emptyNote, /Standing rule\.|Project rule\./);
+  });
 });

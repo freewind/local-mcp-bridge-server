@@ -1,6 +1,7 @@
 // local-mcp-bridge-server: the local MCP server that the Gemini MCP Bridge extension talks to.
 
-import { resolve } from "node:path";
+import { watch } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { stopAllCommands } from "./builtin.ts";
 import { defaultConfigPath, DEFAULT_SKILLS_DIR, loadConfig, validPort } from "./config.ts";
@@ -74,7 +75,9 @@ async function main(): Promise<void> {
   const { config, created } = loadConfig(path, { newToken: values["new-token"] });
   const listenPort = port(values.port, config.port);
   if (values["skills-dir"] !== undefined && !values["skills-dir"].trim()) throw new Error("--skills-dir must not be empty");
-  const skillsDir = values["skills-dir"]?.trim() || config.skillsDir || DEFAULT_SKILLS_DIR;
+  const cliSkillsDir = values["skills-dir"]?.trim();
+  const cliNoInstructionFiles = Boolean(values["no-instruction-files"]);
+  const skillsDir = cliSkillsDir || config.skillsDir || DEFAULT_SKILLS_DIR;
   const log = consoleLogger();
   // a console closed under the server: the server goes on without its log
   process.stdout.on("error", () => undefined);
@@ -82,33 +85,89 @@ async function main(): Promise<void> {
   process.on("unhandledRejection", (e) => log.error(`unexpected failure: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));
   process.on("uncaughtExceptionMonitor", (e) => log.error(`the server stops on an error of its own: ${e.stack ?? e.message}`));
   // the folder npx was started in: commands start there, and relative paths ($HOME stays the home folder)
-  const work = process.cwd();
-  const hub = new Hub({ ...config, skillsDir }, log, work, { instructionFiles: !values["no-instruction-files"] });
+  const defaultWork = process.cwd();
+  const createHub = (cfg: typeof config) =>
+    new Hub(
+      { ...cfg, skillsDir: cliSkillsDir || cfg.skillsDir || DEFAULT_SKILLS_DIR },
+      log,
+      cfg.workDir?.trim() || defaultWork,
+      { instructionFiles: cliNoInstructionFiles ? false : cfg.instructionFiles },
+    );
+  let activeHub = createHub(config);
+  let activeToken = config.token;
   // the port first: a second instance learns at once that it is taken
   const perfLog = perfLogPath(path);
-  const http = await listen(hub, { port: listenPort, token: config.token, log, perfLog }).catch(async (e: NodeJS.ErrnoException) => {
-    await hub.close();
+  const http = await listen(() => activeHub, { port: listenPort, token: () => activeToken, log, perfLog }).catch(async (e: NodeJS.ErrnoException) => {
+    await activeHub.close();
     if (e.code === "EADDRINUSE") throw new Error(`Port ${listenPort} is in use: is ${NAME} already running in another window? Another port: --port <n>`, { cause: e });
     throw e;
   });
+  let reloadTimer: NodeJS.Timeout | undefined;
+  let reloading = false;
+  let reloadPending = false;
+  const reloadConfig = async () => {
+    if (reloading) {
+      reloadPending = true;
+      return;
+    }
+    reloading = true;
+    try {
+      const loaded = loadConfig(path);
+      const next = loaded.config;
+      if (next.port !== listenPort && values.port === undefined) {
+        log.warn(`config port changed to ${next.port}, restart ${NAME} to bind the new port`);
+      }
+      const prevHub = activeHub;
+      const nextHub = createHub(next);
+      try {
+        await nextHub.start();
+      } catch (e) {
+        await nextHub.close().catch(() => undefined);
+        throw e;
+      }
+      activeHub = nextHub;
+      activeToken = next.token;
+      await prevHub.close();
+      log.info("reloaded configuration from disk");
+    } catch (e) {
+      log.warn(`config reload skipped: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      reloading = false;
+      if (reloadPending) {
+        reloadPending = false;
+        void reloadConfig();
+      }
+    }
+  };
+  const configFileName = basename(path);
+  const watcher = watch(dirname(path), (_event, filename) => {
+    if (filename && filename !== configFileName) return;
+    if (reloadTimer) clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => void reloadConfig(), 250);
+  });
+  watcher.unref();
   let stopping = false;
   const stop = async () => {
     // a second Ctrl+C does not wait for the first
     if (stopping) process.exit(1);
     stopping = true;
     log.info("stopping");
+    if (reloadTimer) clearTimeout(reloadTimer);
+    watcher.close();
     stopAllCommands();
     http.close();
-    await hub.close();
+    await activeHub.close();
     process.exit(0);
   };
   process.on("SIGINT", () => void stop());
   process.on("SIGTERM", () => void stop());
 
-  await hub.start();
+  await activeHub.start();
+  const hub = activeHub;
+  const work = config.workDir?.trim() || defaultWork;
   const names = hub.listTools().map((t) => t.name);
   // which instruction files and skills the AI gets now (they are read anew for each conversation)
-  const told = hub.sendsInstructionFiles ? await instructionFilesThere(work) : [];
+  const told = hub.sendsInstructionFiles ? await instructionFilesThere(work, undefined, config.instructionFilePaths) : [];
   const skills = hub.sendsInstructionFiles ? await loadSkillsIndex(skillsDir, undefined, work) : [];
   const skillsDisplay = displayPath(resolveSkillsDir(skillsDir, undefined, work));
   // the token goes only to a terminal, not into a file or a pipe the output is sent to
@@ -121,7 +180,7 @@ async function main(): Promise<void> {
     `  Perf:   ${perfLog} (when the extension's performance log is on)`,
     `  Folder: ${work} (the working folder: commands start here, and relative paths)`,
     `  Tools:  ${names.length ? names.join(", ") : "none"}`,
-    `  Told:   ${hub.sendsInstructionFiles ? (told.length ? `${told.join(", ")} (Gemini's instruction files go to the AI, with what they import)` : "no GEMINI.md in ~/.gemini or in the working folder now") : "no instruction files (turned off)"}`,
+    `  Told:   ${hub.sendsInstructionFiles ? (told.length ? `${told.join(", ")} (Gemini's instruction files go to the AI, with what they import)` : "no configured instruction files") : "no instruction files (turned off)"}`,
     `  Skills: ${hub.sendsInstructionFiles ? (skills.length ? `${skills.length} skills in ${skillsDisplay} (sent to the AI)` : `no skills in ${skillsDisplay} now`) : `not sent (turned off; folder: ${skillsDisplay})`}`,
     ...hub.notRunning().map((s) => `  Not running yet: ${s.name}${s.error ? ` (${s.error})` : " (starting)"}`),
     "",

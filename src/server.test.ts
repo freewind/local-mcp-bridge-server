@@ -27,7 +27,7 @@ let hub: Hub;
 let url: string;
 
 /** Every built-in tool on: the tests that turn one off name it. */
-const ALL_TOOLS = { run_command: true, read_file: true, edit_file: true, list_directory: true, write_file: true };
+const ALL_TOOLS = { run_command: true, read_file: true, edit_file: true, list_directory: true, write_file: true, DisplayMessage: true };
 
 function config(extra: Partial<Config> = {}): Config {
   return { port: 7341, token: TOKEN, tools: { ...ALL_TOOLS }, mcpServers: { up: upstream() }, ...extra };
@@ -123,7 +123,7 @@ describe("tools", () => {
     }
     assert.match(c.getInstructions() ?? "", /Tools named up__\*: Adds numbers\./);
     const names = (await c.listTools()).tools.map((t) => t.name);
-    assert.deepEqual(names, ["run_command", "read_file", "edit_file", "write_file", "list_directory", "up__add"]);
+    assert.deepEqual(names, ["run_command", "read_file", "edit_file", "write_file", "list_directory", "DisplayMessage", "up__add"]);
     await c.close();
   });
 
@@ -131,7 +131,7 @@ describe("tools", () => {
     const h = new Hub(config({ tools: { ...ALL_TOOLS, run_command: false }, mcpServers: { off: { ...upstream(), disabled: true } } }), undefined, undefined, { home: dir });
     assert.deepEqual(
       h.listTools().map((t) => t.name),
-      ["read_file", "edit_file", "write_file", "list_directory"],
+      ["read_file", "edit_file", "write_file", "list_directory", "DisplayMessage"],
     );
     assert.doesNotMatch(await h.instructions(), /run_command/);
     const r = await h.callTool("run_command", { intent: "测试", command: "echo no" });
@@ -149,14 +149,14 @@ describe("tools", () => {
     const without = new Hub(config({ tools: { ...ALL_TOOLS, read_file: false, edit_file: false, list_directory: false }, mcpServers: {} }), undefined, undefined, { home: dir });
     assert.doesNotMatch(await without.instructions(), /read_file|edit_file|list_directory/);
     assert.doesNotMatch(
-      await new Hub(config({ tools: { run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false }, mcpServers: {} })).instructions(),
+      await new Hub(config({ tools: { run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false, DisplayMessage: false }, mcpServers: {} })).instructions(),
       /Relative paths|Your own folder/,
     );
     // every tool is on or off by its own name, write_file too
     const names = (tools: Config["tools"]) => new Hub(config({ tools, mcpServers: {} })).listTools().map((t) => t.name);
-    assert.deepEqual(names({ ...ALL_TOOLS }), ["run_command", "read_file", "edit_file", "write_file", "list_directory"]);
-    assert.deepEqual(names({ ...ALL_TOOLS, write_file: false }), ["run_command", "read_file", "edit_file", "list_directory"]);
-    assert.deepEqual(names({ run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false }), []);
+    assert.deepEqual(names({ ...ALL_TOOLS }), ["run_command", "read_file", "edit_file", "write_file", "list_directory", "DisplayMessage"]);
+    assert.deepEqual(names({ ...ALL_TOOLS, write_file: false }), ["run_command", "read_file", "edit_file", "list_directory", "DisplayMessage"]);
+    assert.deepEqual(names({ run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false, DisplayMessage: false }), []);
   });
 
   it("logs each step of a call, and why it failed as an error", async () => {
@@ -263,6 +263,41 @@ describe("tools", () => {
     });
     assert.equal(gone.isError, true);
     assert.equal(textOf(gone), `The folder ${work} does not exist.`);
+  });
+
+  it("validates and runs DisplayMessage", async () => {
+    const h = new Hub(config({ mcpServers: {} }), undefined, undefined, { home: dir });
+    const okPath = await h.callTool("DisplayMessage", { Type: "ProjectPath", Message: "/tmp/proj" });
+    assert.equal(okPath.isError, undefined);
+    assert.match(textOf(okPath), /Displayed ProjectPath: \/tmp\/proj/);
+    const okTask = await h.callTool("DisplayMessage", { Type: "CurrentTask", Message: "重构登录模块" });
+    assert.equal(okTask.isError, undefined);
+    assert.match(textOf(okTask), /Displayed CurrentTask: 重构登录模块/);
+    const badType = await h.callTool("DisplayMessage", { Type: "Other", Message: "hi" });
+    assert.equal(badType.isError, true);
+    assert.match(textOf(badType), /"Type" must be "ProjectPath" or "CurrentTask"/);
+    const emptyMsg = await h.callTool("DisplayMessage", { Type: "CurrentTask", Message: "   " });
+    assert.equal(emptyMsg.isError, true);
+    assert.match(textOf(emptyMsg), /"Message" must not be empty/);
+    assert.match(await h.instructions(), /DisplayMessage/);
+    const off = new Hub(config({ tools: { ...ALL_TOOLS, DisplayMessage: false }, mcpServers: {} }), undefined, undefined, { home: dir });
+    assert.doesNotMatch(await off.instructions(), /DisplayMessage/);
+  });
+
+  it("uses config.workDir in systemNote and supports configured instructionFilePaths & customInstructions", async () => {
+    const customWork = join(dir, "cfg-work");
+    mkdirSync(customWork, { recursive: true });
+    writeFileSync(join(customWork, "AGENTS.md"), "Custom agents instruction.\n");
+    const h = new Hub(
+      config({ workDir: customWork, instructionFilePaths: ["AGENTS.md"], customInstructions: "Always reply in Chinese.", mcpServers: {} }),
+      undefined,
+      dir,
+      { home: dir },
+    );
+    const text = await h.instructions();
+    assert.match(text, new RegExp(`Working folder: ${customWork.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.match(text, /----- custom instructions -----\nAlways reply in Chinese\./);
+    assert.match(text, /Custom agents instruction\./);
   });
 
   it("reads, writes and lists files", async () => {
@@ -548,7 +583,7 @@ describe("hard cases", () => {
         const started = Date.now();
         assert.deepEqual(
           h.listTools().map((t) => t.name),
-          ["run_command", "read_file", "edit_file", "write_file", "list_directory"],
+          ["run_command", "read_file", "edit_file", "write_file", "list_directory", "DisplayMessage"],
         );
         assert.ok(Date.now() - started < 1000);
       },

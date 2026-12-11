@@ -155,6 +155,8 @@ export class Hub {
   private readonly home: string | undefined;
   /** The folder of global skills to index into MCP instructions. */
   private readonly skillsDir: string;
+  private readonly instructionFilePaths: string[] | undefined;
+  private readonly customInstructions: string;
 
   /**
    * `instructionFiles` false: the AI's instruction files do not go into the instructions (--no-instruction-files).
@@ -162,14 +164,16 @@ export class Hub {
    */
   constructor(config: Config, log: Logger = silent, work = process.cwd(), opts: { instructionFiles?: boolean; home?: string } = {}) {
     this.log = log;
-    this.work = work;
+    this.work = config.workDir?.trim() || work;
     this.home = opts.home;
     this.skillsDir = config.skillsDir?.trim() || DEFAULT_SKILLS_DIR;
     this.tellsFolder = Object.values(config.tools).some(Boolean);
-    this.sendsFiles = opts.instructionFiles !== false;
+    this.sendsFiles = opts.instructionFiles !== undefined ? opts.instructionFiles : config.instructionFiles !== false;
+    this.instructionFilePaths = config.instructionFilePaths;
+    this.customInstructions = config.customInstructions ?? "";
     this.builtin = builtinTools(config.tools);
     this.builtinNames = new Set(this.builtin.map((t) => t.name));
-    this.note = systemNote(config.tools, work);
+    this.note = systemNote(config.tools, this.work);
     this.upstreams = Object.entries(config.mcpServers)
       .filter(([, c]) => !c.disabled)
       .map(([name, c]) => new Upstream(name, c, log));
@@ -199,7 +203,7 @@ export class Hub {
   async instructions(own = true): Promise<string> {
     const parts = [this.note];
     for (const u of this.upstreams) if (u.ok && u.instructions.trim()) parts.push(`Tools named ${u.name}${SEPARATOR}*: ${u.instructions.trim()}`);
-    if (own && this.tellsFolder) parts.push(await instructionNote(this.work, this.sendsFiles, this.home, this.skillsDir));
+    if (own && (this.tellsFolder || this.customInstructions.trim() || (this.instructionFilePaths?.length ?? 0) > 0)) parts.push(await instructionNote(this.work, this.sendsFiles, this.home, this.skillsDir, this.instructionFilePaths, this.customInstructions));
     return parts.join("\n");
   }
 

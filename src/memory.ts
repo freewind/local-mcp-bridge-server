@@ -127,12 +127,28 @@ export async function instructionFile(path: string): Promise<string | undefined>
 /** A path as the AI is told it: with ~ for the home folder. */
 const short = (path: string, home: string) => (inside(home, path) ? `~${sep}${relative(home, path)}`.replace(/\\/g, "/") : path);
 
+/** Resolve a configured instruction file path (~, absolute, or relative to workDir). */
+export function resolveInstructionPath(rawPath: string, home = homedir(), work = process.cwd()): string | undefined {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === "~") return home;
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return join(home, trimmed.slice(2));
+  return resolve(work, trimmed);
+}
+
 /**
- * What the AI is told about its instructions and skills: where its own folder and the project's are, and the two
- * instruction files themselves where there are (`files` false: where they are only). The AI has them from the
- * first message this way, without a call of its own.
+ * What the AI is told about its instructions and skills: where its own folder and the project's are, optional custom
+ * instructions, and the instruction files themselves where there are (`files` false: where they are only). The AI has
+ * them from the first message this way, without a call of its own.
  */
-export async function instructionNote(work: string, files = true, home = homedir(), skillsDir = DEFAULT_SKILLS_DIR): Promise<string> {
+export async function instructionNote(
+  work: string,
+  files = true,
+  home = homedir(),
+  skillsDir = DEFAULT_SKILLS_DIR,
+  instructionFilePaths?: readonly string[],
+  customInstructions = "",
+): Promise<string> {
   const own = join(home, HOME_DIR, FILE);
   const project = join(work, FILE);
   const ownName = short(own, home);
@@ -142,28 +158,71 @@ export async function instructionNote(work: string, files = true, home = homedir
       "(a folder for each skill, whose SKILL.md says when and how to use it). " +
       `In the working folder, ${FILE} and ${HOME_DIR}/skills (where there are) are that project's own instructions and skills, and come first where they differ from yours.`,
   ];
-  if (!files) return lines[0];
-  const show = (name: string, text: string | undefined, intro: string) => {
+  const custom = customInstructions.trim();
+  if (custom) {
+    lines.push("Custom instructions from the user. Follow them:", "----- custom instructions -----", custom, "----- end of custom instructions -----");
+  }
+  if (!files) return lines.join("\n");
+
+  const rawPaths = instructionFilePaths === undefined ? [own, project] : instructionFilePaths;
+  const resolvedPaths = rawPaths
+    .map((p) => (instructionFilePaths === undefined ? p : resolveInstructionPath(p, home, work)))
+    .filter((p): p is string => Boolean(p));
+
+  const [ownReal, projectReal] = await Promise.all([realpath(own).catch(() => own), realpath(project).catch(() => project)]);
+  const unique: Array<{ path: string; real: string }> = [];
+  const seenReal = new Set<string>();
+  for (const p of resolvedPaths) {
+    const real = await realpath(p).catch(() => p);
+    if (seenReal.has(real)) continue;
+    seenReal.add(real);
+    unique.push({ path: p, real });
+  }
+
+  const [fileTexts, skills] = await Promise.all([
+    Promise.all(unique.map((u) => instructionFile(u.path))),
+    loadSkillsIndex(skillsDir, home, work),
+  ]);
+
+  unique.forEach((u, idx) => {
+    const text = fileTexts[idx];
     if (text === undefined) return;
+    const isOwn = u.real === ownReal;
+    const isProject = !isOwn && u.real === projectReal;
+    const name = isOwn ? ownName : isProject ? `${FILE} in the working folder` : short(u.path, home);
     if (text.length > FILE_CHARS) {
       lines.push(`${name} has ${text.length.toLocaleString("en-US")} characters (with what it imports), too many to show here: read it before you start.`);
       return;
     }
+    const intro = isOwn
+      ? `Your standing instructions, from ${ownName} as it is now.`
+      : isProject
+        ? `This project's instructions, from ${FILE} in the working folder as it is now; they come first where they differ from yours.`
+        : `Instructions from ${name} as it is now.`;
     lines.push(`${intro} Follow them:`, `----- ${name} -----`, text.replace(/\s+$/, ""), `----- end of ${name} -----`);
-  };
-  const [ownText, projectText, skills] = await Promise.all([instructionFile(own), instructionFile(project), loadSkillsIndex(skillsDir, home, work)]);
-  show(ownName, ownText, `Your standing instructions, from ${ownName} as it is now.`);
-  // started in Gemini's own folder: the two are one file
-  const same = (await realpath(own).catch(() => own)) === (await realpath(project).catch(() => project));
-  if (!same) show(`${FILE} in the working folder`, projectText, `This project's instructions, from ${FILE} in the working folder as it is now; they come first where they differ from yours.`);
+  });
+
   const skillsIndex = formatSkillsIndex(skillsDir, skills, home, work);
   if (skillsIndex) lines.push(skillsIndex);
   return lines.join("\n");
 }
 
-/** Which of the two instruction files are there now, for the lines the server prints when it starts. */
-export async function instructionFilesThere(work: string, home = homedir()): Promise<string[]> {
+/** Which instruction files exist and are readable right now, for the lines the server prints when it starts. */
+export async function instructionFilesThere(
+  work: string,
+  home = homedir(),
+  instructionFilePaths?: readonly string[],
+): Promise<string[]> {
+  const rawPaths = instructionFilePaths === undefined ? [join(home, HOME_DIR, FILE), join(work, FILE)] : instructionFilePaths;
   const found: string[] = [];
-  for (const path of new Set([join(home, HOME_DIR, FILE), join(work, FILE)])) if ((await instructionFile(path)) !== undefined) found.push(path);
+  const seenReal = new Set<string>();
+  for (const raw of rawPaths) {
+    const p = instructionFilePaths === undefined ? raw : resolveInstructionPath(raw, home, work);
+    if (!p) continue;
+    const key = await realpath(p).catch(() => p);
+    if (seenReal.has(key)) continue;
+    seenReal.add(key);
+    if ((await instructionFile(p)) !== undefined) found.push(p);
+  }
   return found;
 }

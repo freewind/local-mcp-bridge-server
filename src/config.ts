@@ -12,20 +12,28 @@ export type UpstreamConfig = (
 ) & { disabled?: boolean };
 
 /** The built-in tools, by the name each has in the tool list. Which of them are on is the config's `tools`. */
-export const BUILTIN_TOOLS = ["run_command", "read_file", "edit_file", "list_directory", "write_file"] as const;
+export const BUILTIN_TOOLS = ["run_command", "read_file", "edit_file", "list_directory", "write_file", "DisplayMessage"] as const;
 export type BuiltinName = (typeof BUILTIN_TOOLS)[number];
 /** Every built-in tool by name: `on` is false only where the config says so. */
 export type ToolSwitches = Record<BuiltinName, boolean>;
 
 export const DEFAULT_PORT = 7341;
 export const DEFAULT_SKILLS_DIR = "~/.agents/skills";
+export const DEFAULT_INSTRUCTION_FILE_PATHS = ["~/.gemini/GEMINI.md", "GEMINI.md"] as const;
 
 export interface Config {
   port: number;
   token: string;
+  workDir?: string;
   tools: ToolSwitches;
   /** Folder of global skills (each at `<skillsDir>/<name>/SKILL.md`). */
   skillsDir?: string;
+  /** Whether instruction files and skills index are included in MCP initialize instructions. */
+  instructionFiles?: boolean;
+  /** Explicit instruction file paths (~, absolute, or relative to workDir). */
+  instructionFilePaths?: string[];
+  /** Optional custom system instructions appended in MCP initialize. */
+  customInstructions?: string;
   /** Same shape as the "mcpServers" of other MCP clients, so that an existing list can be copied in. */
   mcpServers: Record<string, UpstreamConfig>;
 }
@@ -49,6 +57,7 @@ function check(raw: Record<string, unknown>, path: string): void {
   };
   if (raw.port !== undefined && !validPort(raw.port)) bad(`"port" must be a number from 1 to 65535, not ${JSON.stringify(raw.port)}`);
   if (raw.token !== undefined && typeof raw.token !== "string") bad('"token" must be a string');
+  if (raw.workDir !== undefined && typeof raw.workDir !== "string") bad('"workDir" must be a string');
   if (raw.tools !== undefined) {
     if (!isRecord(raw.tools)) bad(`"tools" must be an object like {${BUILTIN_TOOLS.map((n) => `"${n}": true`).join(", ")}}`);
     for (const [k, v] of Object.entries(raw.tools as Record<string, unknown>)) {
@@ -58,6 +67,18 @@ function check(raw: Record<string, unknown>, path: string): void {
   }
   if (raw.skillsDir !== undefined && (typeof raw.skillsDir !== "string" || !raw.skillsDir.trim())) {
     bad('"skillsDir" must be a non-empty string');
+  }
+  if (raw.instructionFiles !== undefined && typeof raw.instructionFiles !== "boolean") {
+    bad('"instructionFiles" must be true or false');
+  }
+  if (
+    raw.instructionFilePaths !== undefined &&
+    !(Array.isArray(raw.instructionFilePaths) && raw.instructionFilePaths.every((p) => typeof p === "string"))
+  ) {
+    bad('"instructionFilePaths" must be a list of strings');
+  }
+  if (raw.customInstructions !== undefined && typeof raw.customInstructions !== "string") {
+    bad('"customInstructions" must be a string');
   }
   if (raw.mcpServers !== undefined) {
     if (!isRecord(raw.mcpServers)) bad('"mcpServers" must be an object of named servers');
@@ -92,9 +113,15 @@ export function loadConfig(path: string, opts: { newToken?: boolean } = {}): { c
   const config: Config = {
     port: (raw.port as number | undefined) ?? DEFAULT_PORT,
     token: keepToken ? (raw.token as string) : randomBytes(24).toString("base64url"),
+    ...(typeof raw.workDir === "string" && raw.workDir.trim() ? { workDir: raw.workDir.trim() } : {}),
     // a tool not named in the file is on
     tools: Object.fromEntries(BUILTIN_TOOLS.map((n) => [n, tools[n] !== false])) as ToolSwitches,
     skillsDir: typeof raw.skillsDir === "string" ? raw.skillsDir.trim() : DEFAULT_SKILLS_DIR,
+    instructionFiles: raw.instructionFiles !== false,
+    instructionFilePaths: Array.isArray(raw.instructionFilePaths)
+      ? (raw.instructionFilePaths as string[]).map((p) => p.trim()).filter(Boolean)
+      : [...DEFAULT_INSTRUCTION_FILE_PATHS],
+    customInstructions: typeof raw.customInstructions === "string" ? raw.customInstructions : "",
     mcpServers: (raw.mcpServers ?? {}) as Config["mcpServers"],
   };
   if (created || !keepToken) saveConfig(path, { ...raw, ...config });
