@@ -88,8 +88,7 @@ describe("imports of an instruction file", () => {
 describe("what the AI is told about its own folder", () => {
   const FOLDER =
     "Your own folder on my computer is ~/.gemini: your standing instructions are in ~/.gemini/GEMINI.md, your global skills in ~/.agents/skills " +
-    "(a folder for each skill, whose SKILL.md says when and how to use it). " +
-    "In the working folder, GEMINI.md and .gemini/skills (where there are) are that project's own instructions and skills, and come first where they differ from yours.";
+    "(a folder for each skill, whose SKILL.md says when and how to use it).";
 
   it("names the folders, and nothing more when there are no files or they are turned off", async () => {
     const home = join(dir, "home0");
@@ -104,27 +103,22 @@ describe("what the AI is told about its own folder", () => {
     assert.deepEqual(await instructionFilesThere(work, home), [join(home, ".gemini", "GEMINI.md")]);
   });
 
-  it("gives the two instruction files as they are now, each between two lines that name it", async () => {
+  it("gives the standing instruction file as it is now, between two lines that name it", async () => {
     const home = join(dir, "home1");
     const work = join(dir, "work1");
-    write("home1/.gemini/GEMINI.md", "Answer in Korean.\n\n");
-    write("work1/GEMINI.md", "Run npm test before you say it works.\n@./docs/style.md\n");
-    write("work1/docs/style.md", "Two spaces.");
+    write("home1/.gemini/GEMINI.md", "Answer in Korean.\n@./style.md\n");
+    write("home1/.gemini/style.md", "Two spaces.");
     assert.equal(
       await instructionNote(work, true, home),
       [
         FOLDER,
         "Your standing instructions, from ~/.gemini/GEMINI.md as it is now. Follow them:",
         "----- ~/.gemini/GEMINI.md -----",
-        "Answer in Korean.",
+        "Answer in Korean.\n<!-- Imported from: ./style.md -->\nTwo spaces.\n<!-- End of import from: ./style.md -->",
         "----- end of ~/.gemini/GEMINI.md -----",
-        "This project's instructions, from GEMINI.md in the working folder as it is now; they come first where they differ from yours. Follow them:",
-        "----- GEMINI.md in the working folder -----",
-        "Run npm test before you say it works.\n<!-- Imported from: ./docs/style.md -->\nTwo spaces.\n<!-- End of import from: ./docs/style.md -->",
-        "----- end of GEMINI.md in the working folder -----",
       ].join("\n"),
     );
-    assert.deepEqual(await instructionFilesThere(work, home), [join(home, ".gemini", "GEMINI.md"), join(work, "GEMINI.md")]);
+    assert.deepEqual(await instructionFilesThere(work, home), [join(home, ".gemini", "GEMINI.md")]);
     // as they are now: read again each time
     write("home1/.gemini/GEMINI.md", "Answer in French.");
     assert.match(await instructionNote(work, true, home), /\nAnswer in French\.\n/);

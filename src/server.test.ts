@@ -27,7 +27,7 @@ let hub: Hub;
 let url: string;
 
 /** Every built-in tool on: the tests that turn one off name it. */
-const ALL_TOOLS = { run_command: true, read_file: true, edit_file: true, list_directory: true, write_file: true, DisplayMessage: true };
+const ALL_TOOLS = { run_command: true, read_file: true, edit_file: true, list_directory: true, write_file: true, UpdateTodoList: true };
 
 function config(extra: Partial<Config> = {}): Config {
   return { port: 7341, token: TOKEN, tools: { ...ALL_TOOLS }, mcpServers: { up: upstream() }, ...extra };
@@ -92,9 +92,9 @@ describe("tools", () => {
     const c = await connect();
     assert.equal(c.getServerVersion()?.name, "local-mcp-bridge-server");
     assert.equal(c.getServerVersion()?.version, VERSION);
-    assert.match(c.getInstructions() ?? "", /Home folder: .+\.\nWorking folder: .+\. Relative paths in the tools start there; ~ is the home folder\./);
+    assert.match(c.getInstructions() ?? "", /Home folder: .+\.\nThis is a global MCP server with no default project working folder:/);
     // a cd in one call is gone in the next: Gemini is told, or it runs "cd dir" alone and then works in the working folder
-    assert.match(c.getInstructions() ?? "", /Each run_command starts a new shell in the working folder \(or in "cwd"\): a cd does not carry over to the next call\./);
+    assert.match(c.getInstructions() ?? "", /Each run_command starts a new shell \(defaulting to the home folder unless "cwd" is given\): a cd does not carry over to the next call\./);
     // read_file's numbers, edit_file, and where a long output is
     assert.match(c.getInstructions() ?? "", /\nread_file shows each line as its number, a tab, then the line as it is: the number and the tab are not part of the file\.\nTo change part of a file that exists, use edit_file: /);
     assert.match(c.getInstructions() ?? "", /\nWhen the output of a run_command is over 2,000 characters, the whole of it \(stdout and stderr as they came\) is also saved to a file whose path the result gives/);
@@ -123,7 +123,7 @@ describe("tools", () => {
     }
     assert.match(c.getInstructions() ?? "", /Tools named up__\*: Adds numbers\./);
     const names = (await c.listTools()).tools.map((t) => t.name);
-    assert.deepEqual(names, ["run_command", "read_file", "edit_file", "write_file", "list_directory", "DisplayMessage", "up__add"]);
+    assert.deepEqual(names, ["run_command", "read_file", "edit_file", "write_file", "list_directory", "UpdateTodoList", "up__add"]);
     await c.close();
   });
 
@@ -131,7 +131,7 @@ describe("tools", () => {
     const h = new Hub(config({ tools: { ...ALL_TOOLS, run_command: false }, mcpServers: { off: { ...upstream(), disabled: true } } }), undefined, undefined, { home: dir });
     assert.deepEqual(
       h.listTools().map((t) => t.name),
-      ["read_file", "edit_file", "write_file", "list_directory", "DisplayMessage"],
+      ["read_file", "edit_file", "write_file", "list_directory", "UpdateTodoList"],
     );
     assert.doesNotMatch(await h.instructions(), /run_command/);
     const r = await h.callTool("run_command", { intent: "测试", command: "echo no" });
@@ -149,14 +149,14 @@ describe("tools", () => {
     const without = new Hub(config({ tools: { ...ALL_TOOLS, read_file: false, edit_file: false, list_directory: false }, mcpServers: {} }), undefined, undefined, { home: dir });
     assert.doesNotMatch(await without.instructions(), /read_file|edit_file|list_directory/);
     assert.doesNotMatch(
-      await new Hub(config({ tools: { run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false, DisplayMessage: false }, mcpServers: {} })).instructions(),
+      await new Hub(config({ tools: { run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false, UpdateTodoList: false }, mcpServers: {} })).instructions(),
       /Relative paths|Your own folder/,
     );
     // every tool is on or off by its own name, write_file too
     const names = (tools: Config["tools"]) => new Hub(config({ tools, mcpServers: {} })).listTools().map((t) => t.name);
-    assert.deepEqual(names({ ...ALL_TOOLS }), ["run_command", "read_file", "edit_file", "write_file", "list_directory", "DisplayMessage"]);
-    assert.deepEqual(names({ ...ALL_TOOLS, write_file: false }), ["run_command", "read_file", "edit_file", "list_directory", "DisplayMessage"]);
-    assert.deepEqual(names({ run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false, DisplayMessage: false }), []);
+    assert.deepEqual(names({ ...ALL_TOOLS }), ["run_command", "read_file", "edit_file", "write_file", "list_directory", "UpdateTodoList"]);
+    assert.deepEqual(names({ ...ALL_TOOLS, write_file: false }), ["run_command", "read_file", "edit_file", "list_directory", "UpdateTodoList"]);
+    assert.deepEqual(names({ run_command: false, read_file: false, edit_file: false, list_directory: false, write_file: false, UpdateTodoList: false }), []);
   });
 
   it("logs each step of a call, and why it failed as an error", async () => {
@@ -218,12 +218,9 @@ describe("tools", () => {
     for (const version of ["0.10.0", "0.9.0", "0.7.0"]) assert.doesNotMatch(await hello("gemini-mcp-bridge", version), /Your own folder|Answer in French/, version);
     rmSync(join(dir, ".gemini"), { recursive: true });
     // turned off: where the folder is, not the files
-    writeFileSync(join(dir, "GEMINI.md"), "A file in a working folder.\n");
     const off = new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir, instructionFiles: false });
-    assert.match(await off.instructions(), /\nYour own folder on my computer is ~\/\.gemini: .* come first where they differ from yours\.$/);
+    assert.match(await off.instructions(), /\nYour own folder on my computer is ~\/\.gemini: .* when and how to use it\)\.$/);
     assert.equal(off.sendsInstructionFiles, false);
-    assert.match(await new Hub(config({ mcpServers: {} }), undefined, dir, { home: dir }).instructions(), /\n----- GEMINI\.md in the working folder -----\nA file in a working folder\.\n/);
-    rmSync(join(dir, "GEMINI.md"));
     // global skills index is sent from skillsDir on each initialize, and omitted when the instruction files are turned off
     mkdirSync(join(dir, ".agents", "skills", "alpha"), { recursive: true });
     writeFileSync(join(dir, ".agents", "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: Alpha helper.\n---\n");
@@ -239,9 +236,7 @@ describe("tools", () => {
     writeFileSync(join(work, "sub", "a.txt"), "in the project\n");
     const h = new Hub(config({ mcpServers: {} }), undefined, work, { home: dir });
     const note = await h.instructions();
-    assert.ok(note.includes(`\nWorking folder: ${work}. Relative paths in the tools start there`), note);
-    // the user calls it "the workspace" in the chat: the AI is told which folder that is
-    assert.ok(note.includes('~ is the home folder. When the user says "the workspace" (in any language), they mean this folder.\n'), note);
+    assert.ok(!note.includes("Working folder:"), note);
     assert.equal(textOf(await h.callTool("read_file", { path: "sub/a.txt" })), "1\tin the project");
     assert.match(textOf(await h.callTool("list_directory", { path: "." })), /\[DIR\] {2}sub\//);
     const home = textOf(await h.callTool("list_directory", { path: "~" }));
@@ -265,37 +260,48 @@ describe("tools", () => {
     assert.equal(textOf(gone), `The folder ${work} does not exist.`);
   });
 
-  it("validates and runs DisplayMessage", async () => {
+  it("validates and runs UpdateTodoList", async () => {
     const h = new Hub(config({ mcpServers: {} }), undefined, undefined, { home: dir });
-    const okPath = await h.callTool("DisplayMessage", { Type: "ProjectPath", Message: "/tmp/proj" });
-    assert.equal(okPath.isError, undefined);
-    assert.match(textOf(okPath), /Displayed ProjectPath: \/tmp\/proj/);
-    const okTask = await h.callTool("DisplayMessage", { Type: "CurrentTask", Message: "重构登录模块" });
-    assert.equal(okTask.isError, undefined);
-    assert.match(textOf(okTask), /Displayed CurrentTask: 重构登录模块/);
-    const badType = await h.callTool("DisplayMessage", { Type: "Other", Message: "hi" });
-    assert.equal(badType.isError, true);
-    assert.match(textOf(badType), /"Type" must be "ProjectPath" or "CurrentTask"/);
-    const emptyMsg = await h.callTool("DisplayMessage", { Type: "CurrentTask", Message: "   " });
-    assert.equal(emptyMsg.isError, true);
-    assert.match(textOf(emptyMsg), /"Message" must not be empty/);
-    assert.match(await h.instructions(), /DisplayMessage/);
-    const off = new Hub(config({ tools: { ...ALL_TOOLS, DisplayMessage: false }, mcpServers: {} }), undefined, undefined, { home: dir });
-    assert.doesNotMatch(await off.instructions(), /DisplayMessage/);
+    const ok = await h.callTool("UpdateTodoList", {
+      projectPath: "/tmp/proj/",
+      todos: [
+        { text: "设计方案", status: "done" },
+        { text: "实现功能", status: "in_progress" },
+        { text: "跑测试", status: "pending" },
+      ],
+    });
+    assert.equal(ok.isError, undefined);
+    assert.match(textOf(ok), /Updated todo list for \/tmp\/proj \(1\/3 done\)\./);
+    const cleared = await h.callTool("UpdateTodoList", { projectPath: "/tmp/proj", todos: [] });
+    assert.equal(cleared.isError, undefined);
+    assert.match(textOf(cleared), /Cleared todo list for \/tmp\/proj\./);
+    const badPath = await h.callTool("UpdateTodoList", { projectPath: "   ", todos: [] });
+    assert.equal(badPath.isError, true);
+    assert.match(textOf(badPath), /"projectPath" must not be empty/);
+    const badStatus = await h.callTool("UpdateTodoList", { projectPath: "/tmp/proj", todos: [{ text: "x", status: "weird" }] });
+    assert.equal(badStatus.isError, true);
+    assert.match(textOf(badStatus), /status" must be/);
+    const emptyText = await h.callTool("UpdateTodoList", { projectPath: "/tmp/proj", todos: [{ text: "  ", status: "pending" }] });
+    assert.equal(emptyText.isError, true);
+    assert.match(textOf(emptyText), /text" must be a non-empty string/);
+    assert.match(await h.instructions(), /UpdateTodoList/);
+    const off = new Hub(config({ tools: { ...ALL_TOOLS, UpdateTodoList: false }, mcpServers: {} }), undefined, undefined, { home: dir });
+    assert.doesNotMatch(await off.instructions(), /UpdateTodoList/);
   });
 
-  it("uses config.workDir in systemNote and supports configured instructionFilePaths & customInstructions", async () => {
-    const customWork = join(dir, "cfg-work");
-    mkdirSync(customWork, { recursive: true });
-    writeFileSync(join(customWork, "AGENTS.md"), "Custom agents instruction.\n");
+  it("supports configured instructionFilePaths & customInstructions without a global working folder", async () => {
+    const customDir = join(dir, "cfg-docs");
+    mkdirSync(customDir, { recursive: true });
+    const agentsPath = join(customDir, "AGENTS.md");
+    writeFileSync(agentsPath, "Custom agents instruction.\n");
     const h = new Hub(
-      config({ workDir: customWork, instructionFilePaths: ["AGENTS.md"], customInstructions: "Always reply in Chinese.", mcpServers: {} }),
+      config({ instructionFilePaths: [agentsPath], customInstructions: "Always reply in Chinese.", mcpServers: {} }),
       undefined,
       dir,
       { home: dir },
     );
     const text = await h.instructions();
-    assert.match(text, new RegExp(`Working folder: ${customWork.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.ok(!text.includes("Working folder:"), text);
     assert.match(text, /----- custom instructions -----\nAlways reply in Chinese\./);
     assert.match(text, /Custom agents instruction\./);
   });
@@ -583,7 +589,7 @@ describe("hard cases", () => {
         const started = Date.now();
         assert.deepEqual(
           h.listTools().map((t) => t.name),
-          ["run_command", "read_file", "edit_file", "write_file", "list_directory", "DisplayMessage"],
+          ["run_command", "read_file", "edit_file", "write_file", "list_directory", "UpdateTodoList"],
         );
         assert.ok(Date.now() - started < 1000);
       },
@@ -966,7 +972,7 @@ describe("command line", () => {
     await new Promise((r) => p.on("close", r));
     assert.match(out, /URL: {4}http:\/\/127\.0\.0\.1:47123\/mcp/);
     assert.match(out, /Token: {2}\(not printed here; run: local-mcp-bridge-server token\)/, "no terminal: no token");
-    assert.ok(out.includes(`Folder: ${work} (the working folder`), out);
+    assert.ok(!out.includes("Folder:"), out);
     assert.match(out, /Skills: /);
     const after = JSON.parse(readFileSync(path, "utf8")) as { port: number; token: string };
     assert.equal(after.port, before.port);

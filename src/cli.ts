@@ -1,6 +1,7 @@
 // local-mcp-bridge-server: the local MCP server that the Gemini MCP Bridge extension talks to.
 
 import { watch } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { stopAllCommands } from "./builtin.ts";
@@ -27,7 +28,7 @@ Options:
                    Global skills folder (default: from the config, ${DEFAULT_SKILLS_DIR})
   --no-instruction-files
                    Without Gemini's instruction files or skills index in what the AI is told: GEMINI.md of
-                   ~/.gemini and of the working folder, and skills in ${DEFAULT_SKILLS_DIR}
+                   ~/.gemini, and skills in ${DEFAULT_SKILLS_DIR}
   --new-token      Make a new token (the extension then needs the new one)
   -h, --help       This text
   -v, --version    The version
@@ -84,13 +85,12 @@ async function main(): Promise<void> {
   // a mistake of the server's own is said at once; one request's failure never ends the server (http.ts)
   process.on("unhandledRejection", (e) => log.error(`unexpected failure: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));
   process.on("uncaughtExceptionMonitor", (e) => log.error(`the server stops on an error of its own: ${e.stack ?? e.message}`));
-  // the folder npx was started in: commands start there, and relative paths ($HOME stays the home folder)
-  const defaultWork = process.cwd();
+  const baseDir = homedir();
   const createHub = (cfg: typeof config) =>
     new Hub(
       { ...cfg, skillsDir: cliSkillsDir || cfg.skillsDir || DEFAULT_SKILLS_DIR },
       log,
-      cfg.workDir?.trim() || defaultWork,
+      baseDir,
       { instructionFiles: cliNoInstructionFiles ? false : cfg.instructionFiles },
     );
   let activeHub = createHub(config);
@@ -164,7 +164,7 @@ async function main(): Promise<void> {
 
   await activeHub.start();
   const hub = activeHub;
-  const work = config.workDir?.trim() || defaultWork;
+  const work = baseDir;
   const names = hub.listTools().map((t) => t.name);
   // which instruction files and skills the AI gets now (they are read anew for each conversation)
   const told = hub.sendsInstructionFiles ? await instructionFilesThere(work, undefined, config.instructionFilePaths) : [];
@@ -178,7 +178,6 @@ async function main(): Promise<void> {
     `  Token:  ${token}`,
     `  Config: ${path}${created ? " (new)" : ""}`,
     `  Perf:   ${perfLog} (when the extension's performance log is on)`,
-    `  Folder: ${work} (the working folder: commands start here, and relative paths)`,
     `  Tools:  ${names.length ? names.join(", ") : "none"}`,
     `  Told:   ${hub.sendsInstructionFiles ? (told.length ? `${told.join(", ")} (Gemini's instruction files go to the AI, with what they import)` : "no configured instruction files") : "no instruction files (turned off)"}`,
     `  Skills: ${hub.sendsInstructionFiles ? (skills.length ? `${skills.length} skills in ${skillsDisplay} (sent to the AI)` : `no skills in ${skillsDisplay} now`) : `not sent (turned off; folder: ${skillsDisplay})`}`,

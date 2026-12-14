@@ -1,6 +1,7 @@
 // All tools of the server in one list: the built-in ones, then those of each MCP server in the config, whose
 // names get the server's name in front ("playwright__browser_navigate").
 
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -162,9 +163,9 @@ export class Hub {
    * `instructionFiles` false: the AI's instruction files do not go into the instructions (--no-instruction-files).
    * `home`: where its own folder is looked for, instead of the home folder.
    */
-  constructor(config: Config, log: Logger = silent, work = process.cwd(), opts: { instructionFiles?: boolean; home?: string } = {}) {
+  constructor(config: Config, log: Logger = silent, work = homedir(), opts: { instructionFiles?: boolean; home?: string } = {}) {
     this.log = log;
-    this.work = config.workDir?.trim() || work;
+    this.work = work;
     this.home = opts.home;
     this.skillsDir = config.skillsDir?.trim() || DEFAULT_SKILLS_DIR;
     this.tellsFolder = Object.values(config.tools).some(Boolean);
@@ -173,7 +174,7 @@ export class Hub {
     this.customInstructions = config.customInstructions ?? "";
     this.builtin = builtinTools(config.tools);
     this.builtinNames = new Set(this.builtin.map((t) => t.name));
-    this.note = systemNote(config.tools, this.work);
+    this.note = systemNote(config.tools);
     this.upstreams = Object.entries(config.mcpServers)
       .filter(([, c]) => !c.disabled)
       .map(([name, c]) => new Upstream(name, c, log));

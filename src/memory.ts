@@ -150,13 +150,11 @@ export async function instructionNote(
   customInstructions = "",
 ): Promise<string> {
   const own = join(home, HOME_DIR, FILE);
-  const project = join(work, FILE);
   const ownName = short(own, home);
   const skillsDisplay = displayPath(resolveSkillsDir(skillsDir, home, work), home);
   const lines = [
     `Your own folder on my computer is ~/${HOME_DIR}: your standing instructions are in ${ownName}, your global skills in ${skillsDisplay} ` +
-      "(a folder for each skill, whose SKILL.md says when and how to use it). " +
-      `In the working folder, ${FILE} and ${HOME_DIR}/skills (where there are) are that project's own instructions and skills, and come first where they differ from yours.`,
+      "(a folder for each skill, whose SKILL.md says when and how to use it).",
   ];
   const custom = customInstructions.trim();
   if (custom) {
@@ -164,12 +162,12 @@ export async function instructionNote(
   }
   if (!files) return lines.join("\n");
 
-  const rawPaths = instructionFilePaths === undefined ? [own, project] : instructionFilePaths;
+  const rawPaths = instructionFilePaths === undefined ? [own] : instructionFilePaths;
   const resolvedPaths = rawPaths
     .map((p) => (instructionFilePaths === undefined ? p : resolveInstructionPath(p, home, work)))
     .filter((p): p is string => Boolean(p));
 
-  const [ownReal, projectReal] = await Promise.all([realpath(own).catch(() => own), realpath(project).catch(() => project)]);
+  const ownReal = await realpath(own).catch(() => own);
   const unique: Array<{ path: string; real: string }> = [];
   const seenReal = new Set<string>();
   for (const p of resolvedPaths) {
@@ -188,17 +186,14 @@ export async function instructionNote(
     const text = fileTexts[idx];
     if (text === undefined) return;
     const isOwn = u.real === ownReal;
-    const isProject = !isOwn && u.real === projectReal;
-    const name = isOwn ? ownName : isProject ? `${FILE} in the working folder` : short(u.path, home);
+    const name = isOwn ? ownName : short(u.path, home);
     if (text.length > FILE_CHARS) {
       lines.push(`${name} has ${text.length.toLocaleString("en-US")} characters (with what it imports), too many to show here: read it before you start.`);
       return;
     }
     const intro = isOwn
       ? `Your standing instructions, from ${ownName} as it is now.`
-      : isProject
-        ? `This project's instructions, from ${FILE} in the working folder as it is now; they come first where they differ from yours.`
-        : `Instructions from ${name} as it is now.`;
+      : `Instructions from ${name} as it is now.`;
     lines.push(`${intro} Follow them:`, `----- ${name} -----`, text.replace(/\s+$/, ""), `----- end of ${name} -----`);
   });
 
@@ -213,7 +208,7 @@ export async function instructionFilesThere(
   home = homedir(),
   instructionFilePaths?: readonly string[],
 ): Promise<string[]> {
-  const rawPaths = instructionFilePaths === undefined ? [join(home, HOME_DIR, FILE), join(work, FILE)] : instructionFilePaths;
+  const rawPaths = instructionFilePaths === undefined ? [join(home, HOME_DIR, FILE)] : instructionFilePaths;
   const found: string[] = [];
   const seenReal = new Set<string>();
   for (const raw of rawPaths) {

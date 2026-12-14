@@ -63,10 +63,7 @@ function bashVersion(): [number, number] {
 
 /** Every call is a process of its own: a cd made in one is gone in the next. */
 const NEW_SHELL =
-  'Each run_command starts a new shell in the working folder (or in "cwd"): a cd does not carry over to the next call. Pass "cwd", or put the cd in the same command (cd src && npm test).';
-
-/** The user's own word for the working folder: said in a chat, it is this folder and not one to look for. */
-const WORKSPACE = 'When the user says "the workspace" (in any language), they mean this folder.';
+  'Each run_command starts a new shell (defaulting to the home folder unless "cwd" is given): a cd does not carry over to the next call. Always pass "cwd" for project commands, or put the cd in the same command (cd /path/to/project && npm test).';
 
 /** read_file's lines come with their numbers, which edit_file's old_string must not carry. */
 const LINE_NUMBERS = "read_file shows each line as its number, a tab, then the line as it is: the number and the tab are not part of the file.";
@@ -84,11 +81,11 @@ const INTENT = 'Every run_command needs "intent": what the command is for, in on
  * What Gemini needs to know to write paths and commands: the kind of computer, the home folder, the working
  * folder (where the server was started), the shell. Only the tools that are on are named.
  */
-export function systemNote(tools: ToolSwitches, work: string): string {
+export function systemNote(tools: ToolSwitches): string {
   const os = { darwin: "macOS", win32: "Windows", linux: "Linux" }[platform() as string] ?? platform();
   const lines = [`Computer: ${os} ${release()} (${arch()}).`, `Home folder: ${homedir()}.`];
   if (Object.values(tools).some(Boolean))
-    lines.push(`Working folder: ${work}. Relative paths in the tools start there; ~ is the home folder. ${WORKSPACE}`);
+    lines.push('This is a global MCP server with no default project working folder: pass absolute paths (or ~ for the home folder) to tools.');
   if (tools.read_file) lines.push(LINE_NUMBERS);
   if (tools.edit_file) lines.push(EDIT);
   if (tools.run_command && RUNS_BASH) {
@@ -107,10 +104,10 @@ export function systemNote(tools: ToolSwitches, work: string): string {
     if (major && major < 4) lines.push("This bash is older than 4: ${var^^} and ${var,,}, associative arrays (declare -A), mapfile, |& and ** do not work in it.");
   } else if (tools.run_command) lines.push(`run_command uses ${SHELL}.`, NEW_SHELL);
   if (tools.run_command) lines.push(INTENT, SAVED);
-  if (tools.DisplayMessage)
+  if (tools.UpdateTodoList)
     lines.push(
-      'When the user specifies or changes a project path, call DisplayMessage with Type "ProjectPath" and the path as Message so the client can display it. ' +
-        'Before executing a user-specified task, call DisplayMessage with Type "CurrentTask" and a concise Chinese description of the task as Message.',
+      'When working on a project, call UpdateTodoList with projectPath (the absolute path of the project) and todos (an array of {text, status} where status is "pending", "in_progress", or "done") to show your plan and progress in the client UI. ' +
+        'Each projectPath maintains its own independent todo list so multiple projects can be tracked simultaneously in one conversation; call UpdateTodoList again for that projectPath whenever tasks are added or statuses change.',
     );
   return lines.join("\n");
 }
@@ -128,7 +125,7 @@ export function builtinTools(tools: ToolSwitches): Tool[] {
         properties: {
           intent: { type: "string", description: "What the command is for, in one short sentence in Chinese." },
           command: { type: "string", description: RUNS_BASH ? "The command line, in bash syntax only." : "The command line." },
-          cwd: { type: "string", description: "Folder to run in. Default: the working folder." },
+          cwd: { type: "string", description: "Folder to run in (absolute path or ~). Default: the home folder." },
           timeout_seconds: { type: "number", description: "Stop the command after this long. Default 60, at most 600." },
         },
         required: ["intent", "command"],
@@ -186,25 +183,36 @@ export function builtinTools(tools: ToolSwitches): Tool[] {
       inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
       annotations: { readOnlyHint: true },
     });
-  if (tools.DisplayMessage)
+  if (tools.UpdateTodoList)
     list.push({
-      name: "DisplayMessage",
+      name: "UpdateTodoList",
       description:
-        'Send a status message to display in the client UI. Call this whenever the user specifies or changes the project path (with Type="ProjectPath" and Message set to the path), and before executing a user-specified task (with Type="CurrentTask" and Message set to a concise Chinese description of the current task).',
+        "Create or update the todo list for a specific project path in the client UI. Each projectPath has its own independent todo list so multiple projects can be tracked at the same time. Pass the full current list of tasks for that projectPath whenever tasks are added or their status changes.",
       inputSchema: {
         type: "object",
         properties: {
-          Type: {
+          projectPath: {
             type: "string",
-            enum: ["ProjectPath", "CurrentTask"],
-            description: 'Message type: "ProjectPath" when the user specifies or changes the project path, or "CurrentTask" before executing a user-specified task.',
+            description: "Absolute path of the project this todo list belongs to (e.g. /Users/me/workspace/my-app).",
           },
-          Message: {
-            type: "string",
-            description: 'The message to display: the project path for "ProjectPath", or a concise Chinese description of the task for "CurrentTask".',
+          todos: {
+            type: "array",
+            description: "Ordered list of todo items for this project. Pass an empty array to clear this project's todo list.",
+            items: {
+              type: "object",
+              properties: {
+                text: { type: "string", description: "Concise task description." },
+                status: {
+                  type: "string",
+                  enum: ["pending", "in_progress", "done"],
+                  description: 'Task status: "pending", "in_progress", or "done".',
+                },
+              },
+              required: ["text", "status"],
+            },
           },
         },
-        required: ["Type", "Message"],
+        required: ["projectPath", "todos"],
       },
       annotations: { readOnlyHint: true },
     });
@@ -284,13 +292,24 @@ export async function callBuiltin(name: string, args: Record<string, unknown>, w
         log.info(`listing ${path}`);
         return await listDirectory(path);
       }
-      case "DisplayMessage": {
-        const type = required(args, "Type").trim();
-        if (type !== "ProjectPath" && type !== "CurrentTask") throw new Error('"Type" must be "ProjectPath" or "CurrentTask".');
-        const msg = required(args, "Message").trim();
-        if (!msg) throw new Error('"Message" must not be empty.');
-        log.info(`display ${type}: ${oneLine(msg, 200)}`);
-        return text(`Displayed ${type}: ${msg}`);
+      case "UpdateTodoList": {
+        const rawPath = required(args, "projectPath").trim();
+        if (!rawPath) throw new Error('"projectPath" must not be empty.');
+        const projectPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : rawPath;
+        if (!Array.isArray(args.todos)) throw new Error('"todos" must be an array.');
+        let done = 0;
+        for (let i = 0; i < args.todos.length; i++) {
+          const item: unknown = args.todos[i];
+          if (typeof item !== "object" || item === null || Array.isArray(item)) throw new Error(`"todos[${i}]" must be an object.`);
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.text !== "string" || !rec.text.trim()) throw new Error(`"todos[${i}].text" must be a non-empty string.`);
+          if (rec.status !== "pending" && rec.status !== "in_progress" && rec.status !== "done") {
+            throw new Error(`"todos[${i}].status" must be "pending", "in_progress", or "done".`);
+          }
+          if (rec.status === "done") done++;
+        }
+        log.info(`update todo list for ${oneLine(projectPath, 200)}: ${done}/${args.todos.length} done`);
+        return text(args.todos.length ? `Updated todo list for ${projectPath} (${done}/${args.todos.length} done).` : `Cleared todo list for ${projectPath}.`);
       }
       default:
         return text(`Unknown tool: ${name}`, true);
